@@ -14,6 +14,10 @@ ONNX Runtime Web (ort-wasm-simd-threaded.wasm, maia-worker.js)
 chess.js 1.4.0 (chess.js, maia-worker.js)
   BSD 2-Clause License, Copyright (c) Jeff Hlywa  https://github.com/jhlywa/chess.js
 
-체스 말 그림 (index.html)
-  Cburnett, Rfc1394 (Wikimedia Commons), shaack 수정(cm-chessboard), CC BY-SA 3.0
-  https://creativecommons.org/licenses/by-sa/3.0/
+기물 그림 (pieces.js)  https://github.com/lichess-org/lila/tree/master/public/piece
+  papercut: Nikolay Anzarov, CC BY 4.0  https://creativecommons.org/licenses/by/4.0/
+  rhosgfx: RhosGFX, CC0 1.0
+  cburnett: Colin M.L. Burnett, GPLv2+  https://www.gnu.org/licenses/gpl-2.0.txt
+
+오프닝 이름 (openings.json)
+  lichess-org/chess-openings, CC0 1.0  https://github.com/lichess-org/chess-openings
