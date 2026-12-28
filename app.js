@@ -140,6 +140,7 @@ async function aiMove(level, fen, prior) {
 
 /* ---------- 대국 상태 ---------- */
 const chess = new Chess();
+let coachShown = Promise.resolve(); // 내 수의 평가가 화면에 나오면 끝나는 약속
 let motion = store.get("motion", true), flies = [], shownT = null, lastSan = null, gameId = 0;
 const waiting4 = [];
 let G = store.get("game", null); // {moves, color, level, assisted, over}
@@ -212,6 +213,24 @@ function draw(anim) {
   if (anim?.length) { clearFly(); paintBoard(); for (const x of anim) slide(x.before, x.uci, x.back, x.skip); }
   paint();
 }
+/* 평가 아이콘이 튀어나오는 효과: 아이콘이 통통 튀고, 고리가 퍼지고, 이름표가 떠오름 */
+let shownBadge = "";
+function pop(sq, kind) {
+  if (!motion) return;
+  const cell = cellOf(sq), em = cell.querySelector("em"), [name, , col] = KIND[kind], w = board.clientWidth / 8, B = board.getBoundingClientRect(), c = cell.getBoundingClientRect(), x = c.x - B.x + w / 2, y = c.y - B.y + w / 2;
+  const bad = ["mistake", "miss", "blunder"].includes(kind), star = ["brilliant", "great"].includes(kind), big = bad || star || kind === "inaccuracy";
+  const add = (cls, css) => { const e = document.createElement("div"); e.className = "fx " + cls; e.style.cssText = css; board.append(e); return e; };
+  const run = (e, frames, o) => { const a = e.animate(frames, o); a.onfinish = () => e.remove(); setTimeout(() => e.remove(), (o.duration ?? 0) + (o.delay ?? 0) + 200); };
+  em?.animate([{ transform: "scale(0) rotate(-40deg)" }, { transform: `scale(${big ? 1.7 : 1.4}) rotate(10deg)`, offset: 0.45 }, { transform: "scale(.88) rotate(-4deg)", offset: 0.7 }, { transform: "scale(1.08)", offset: 0.86 }, { transform: "none" }], { duration: big ? 560 : 420, easing: "ease-out" });
+  if (kind === "blunder" || kind === "mistake") cell.querySelector("img")?.animate([0, -5, 5, -4, 4, -2, 0].map((d) => ({ transform: `translateX(${d}%) rotate(${d * 0.9}deg)` })), { duration: 420, delay: 120 });
+  for (let i = 0; i < (big ? 2 : 1); i++) run(add("ring", `left:${x - w / 2}px;top:${y - w / 2}px;width:${w}px;height:${w}px;border-color:${col}`), [{ transform: "scale(.5)", opacity: 0.95 }, { transform: `scale(${big ? 2.1 : 1.5})`, opacity: 0 }], { duration: 620, delay: i * 170, easing: "ease-out", fill: "both" });
+  if (star) for (let i = 0; i < 10; i++) { const a = (i / 10) * 6.283, d = w * (1.1 + (i % 3) * 0.25); run(add("spark", `left:${x - 4}px;top:${y - 4}px;background:${i % 2 ? col : "#ffd25e"}`), [{ transform: "none", opacity: 1 }, { transform: `translate(${Math.cos(a) * d}px,${Math.sin(a) * d}px) scale(.3)`, opacity: 0 }], { duration: 760, easing: "cubic-bezier(.1,.7,.3,1)", fill: "both" }); }
+  if (!R) { // 리뷰에서는 아래 카드에 이름이 있으므로 대국 중에만
+    const t = add("tag", `background:${col}`); t.textContent = name;
+    const tw = t.offsetWidth, up = y > w * 1.9; t.style.left = Math.max(4, Math.min(board.clientWidth - tw - 4, x - tw / 2)) + "px"; t.style.top = (up ? y - w * 0.84 - t.offsetHeight : y + w * 0.62) + "px"; const s = up ? 1 : -1;
+    run(t, [{ transform: `translateY(${14 * s}px) scale(.5)`, opacity: 0 }, { transform: `translateY(${-3 * s}px) scale(1.1)`, opacity: 1, offset: 0.13 }, { transform: "none", opacity: 1, offset: 0.2 }, { transform: "none", opacity: 1, offset: 0.82 }, { transform: `translateY(${-8 * s}px)`, opacity: 0 }], { duration: big ? 1700 : 1250, fill: "both" });
+  }
+}
 function paint() { paintBoard(); panels(); }
 function paintBoard() {
   document.body.classList.toggle("play", !!G && !R); document.body.classList.toggle("over", !!G?.over);
@@ -220,8 +239,10 @@ function paintBoard() {
   const rev = (G?.color === "b") !== flip;
   const last = line ? (line.k ? uciObj(line.pv[line.k - 1]) : null) : view > 0 && G ? uciObj(G.moves[view - 1]) : null;
   const j = line || !view ? null : R ? R.J[view - 1] : coach && coachJ[view - 1]?.key === fens[view] && (view % 2 === 1) === (G.color === "w") ? coachJ[view - 1].j : null;
-  const badge = j ? { s: last.to, html: `<em style="background:${KIND[j.kind][2]}">${KIND[j.kind][1]}</em>` } : null;
-  if (j && R) board.style.setProperty("--mark", KIND[j.kind][2]); else board.style.removeProperty("--mark");
+  let bj = j, bs = j ? last.to : null, bi = view - 1; // 표시할 평가, 칸, 몇 번째 수
+  if (!bj && coach && G && !R && live() && view > 1 && coachJ[view - 2]?.key === fens[view - 1]) { const t = G.moves[view - 2].slice(2, 4); if (pos.get(t)?.color === G.color) { bj = coachJ[view - 2].j; bs = t; bi = view - 2; } }
+  const badge = bj ? { s: bs, col: KIND[bj.kind][2], html: `<em style="background:${KIND[bj.kind][2]}">${KIND[bj.kind][1]}</em>` } : null;
+  if (j) board.style.setProperty("--mark", KIND[j.kind][2]); else board.style.removeProperty("--mark");
 const arr = !j || !R ? "" : (j.d.better ? arrow(j.bestUci, rev, "#2f9468") : "") + (j.bad && R.P[view]?.lines ? arrow(R.P[view].lines[0].pv[0], rev, "#d0503f") : "");
   if (arrows.memo !== arr) arrows.innerHTML = arrows.memo = arr;
   const legal = sel ? chess.moves({ square: sel, verbose: true }) : [];
@@ -232,7 +253,7 @@ const arr = !j || !R ? "" : (j.d.better ? arrow(j.bestUci, rev, "#2f9468") : "")
     const s = "abcdefgh"[f] + r, p = pos.get(s), t = legal.find((m) => m.to === s);
     if (p) bal += p.color === "w" ? VAL[p.type] : -VAL[p.type];
     const cls = "sq" + ((f + r) % 2 ? " d" : "") + (last && (last.from === s || last.to === s) ? " last" : "") + (sel === s ? " sel" : "") +
-      (hintMv && (hintMv.from === s || hintMv.to === s) ? " hint" : "") + (t ? " to" + (p || t.isEnPassant?.() ? " cap" : "") : "") + (p?.type === "k" && p.color === chk ? " chk" : "") + (ghost && down?.s === s ? " drag" : "");
+      (hintMv && (hintMv.from === s || hintMv.to === s) ? " hint" : "") + (t ? " to" + (p || t.isEnPassant?.() ? " cap" : "") : "") + (p?.type === "k" && p.color === chk ? " chk" : "") + (ghost && down?.s === s ? " drag" : "") + (badge?.s === s ? " bd" + (i % 8 === 7 ? " er" : "") + (i < 8 ? " et" : "") : "");
     const fl = flies.find((x) => x.to === s);
     const html = (fl ? (fl.cap ? img(fl.cap) : "") : p ? img(p) : "") + (badge?.s === s && !fl ? badge.html : "") + (i % 8 === 0 ? `<i class="r">${r}</i>` : "") + (i > 55 ? `<i class="f">${"abcdefgh"[f]}</i>` : "");
     const o = c.memo ?? (c.memo = {});
@@ -242,6 +263,8 @@ const arr = !j || !R ? "" : (j.d.better ? arrow(j.bestUci, rev, "#2f9468") : "")
     const label = s + (p ? ` ${p.color === "w" ? "흰" : "검은"} ${NAME[p.type]}` : " 빈칸") + (t ? ", 이동 가능" : "");
     if (o.label !== label) { o.label = label; c.setAttribute("aria-label", label); }
   });
+  const bk = badge ? `${bi}${bj.kind}${G.id}${!!R}` : "";
+  if (!badge) shownBadge = ""; else if (bk !== shownBadge && !flies.some((x) => x.to === bs)) { shownBadge = bk; pop(bs, bj.kind); }
   const me = G?.color === "b" ? -bal : bal;
   $("myInfo").textContent = me > 0 ? `기물 +${me}` : "";
   const think = busy && G && !G.over;
@@ -334,7 +357,8 @@ async function aiTurn() {
   try {
     await settled(); if (my !== token) return;
     const u = await aiMove(G.level, chess.fen(), fens.slice(-8, -1));
-    await sleep(Math.max(0, (coach ? 1500 : 800) - (performance.now() - t0)));
+    if (coach) { await Promise.race([coachShown, sleep(4000)]); await sleep(850); }
+    await sleep(Math.max(0, 800 - (performance.now() - t0)));
     if (my !== token) return;
     busy = 0; play(u);
   } catch (e) { if (my === token) fail(e); }
@@ -646,7 +670,7 @@ function lookAt(fen) {
   }
   return evalCache.get(fen);
 }
-let coachTok = 0, coachJ = [];
+let coachTok = 0, coachJ = [], coachDone = null;
 // i번째 수를 평가. 앞 수의 평가가 있으면 이어서 씁니다.
 async function coachJudge(i, my) {
   const key = fens[i + 1]; if (coachJ[i]?.key === key) return coachJ[i].j;
@@ -660,6 +684,7 @@ const lastPrev = (i) => (i && new Chess(fens[i - 1]).get(G.moves[i - 1].slice(2,
 async function coachSay() {
   const my = ++coachTok; if (!coach || !G || R) return;
   const n = G.moves.length; if (!G.over && n) { G.assisted = true; saveG(); }
+  coachDone?.(); if (n && chess.turn() !== G.color && !G.over) coachShown = new Promise((r) => (coachDone = r));
   const mine = [n - 1, n - 2].find((i) => i >= 0 && (i % 2 === 0) === (G.color === "w")), aiI = n && mine !== n - 1 ? n - 1 : -1;
   const cached = (i) => (i >= 0 && coachJ[i]?.key === fens[i + 1] ? coachJ[i].j : null), detail = [];
   const render = (failed) => {
@@ -695,12 +720,12 @@ async function coachSay() {
   await settled(); if (my !== coachTok) return;
   render();
   try {
-    if (mine !== undefined) { await Promise.all([lookAt(fens[mine]), lookAt(fens[mine + 1])]); await settled(); if (my !== coachTok) return; if (mine) { await coachJudge(mine - 1, my); await tick(); } const mj = await coachJudge(mine, my); if (my !== coachTok) return; paintBoard(); await tick(); mj.d; await tick(); if (my !== coachTok) return; render(); }
+    if (mine !== undefined) { await Promise.all([lookAt(fens[mine]), lookAt(fens[mine + 1])]); await settled(); if (my !== coachTok) return; if (mine) { await coachJudge(mine - 1, my); await tick(); } const mj = await coachJudge(mine, my); if (my !== coachTok) return; paintBoard(); await tick(); mj.d; await tick(); if (my !== coachTok) return; render(); coachDone?.(); }
     bar(await lookAt(fens[(mine ?? -1) + 1]), (mine ?? -1) + 1); if (my !== coachTok) return;
     if (!G.over) await lookAt(fens[n]);
-  } catch { render(true); }
+  } catch { render(true); coachDone?.(); }
 }
-function setCoach(on) { coach = on; store.set("coach", on); $("coachOn").checked = $("coachOn2").checked = on; showTone(); draw(); coachSay(); if (G) scrollTo(0, 0); }
+function setCoach(on) { coach = on; if (!on) coachDone?.(); store.set("coach", on); $("coachOn").checked = $("coachOn2").checked = on; showTone(); draw(); coachSay(); if (G) scrollTo(0, 0); }
 $("coachOn").checked = $("coachOn2").checked = coach;
 let tone = store.get("tone", "friend"); setTone(tone);
 const tonePick = document.querySelectorAll(".tone");
