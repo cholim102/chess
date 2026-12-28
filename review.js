@@ -2,10 +2,10 @@
 import { Chess } from "./chess.js";
 import { PN, VAL, see, features, pros, cons, voice, josa, at } from "./explain.js";
 
-export const KIND = {
-  brilliant: ["탁월한 수", "!!", "#17908b"], great: ["아주 좋은 수", "!", "#3f72b8"], best: ["최선의 수", "★", "#4f8a3c"],
-  excellent: ["훌륭한 수", "✓", "#6b9550"], good: ["좋은 수", "○", "#7d9a78"], book: ["정석", "≡", "#94704f"], forced: ["유일한 수", "→", "#6d7689"],
-  inaccuracy: ["부정확한 수", "?!", "#b98412"], mistake: ["실수", "?", "#cb6a22"], miss: ["놓친 기회", "✕", "#c45578"], blunder: ["큰 실수", "??", "#bf342c"],
+export const KIND = { // 이름, 기호, 색(중요한 수만 색을 씀)
+  brilliant: ["탁월한 수", "!!", "#2b7a8a"], great: ["아주 좋은 수", "!", "#2b7a8a"], best: ["최선의 수", "★", "#6b6b6b"],
+  excellent: ["훌륭한 수", "✓", "#6b6b6b"], good: ["좋은 수", "○", "#6b6b6b"], book: ["정석", "≡", "#6b6b6b"], forced: ["유일한 수", "→", "#6b6b6b"],
+  inaccuracy: ["부정확한 수", "?!", "#a88430"], mistake: ["실수", "?", "#bd6a2e"], miss: ["놓친 기회", "✕", "#bd6a2e"], blunder: ["큰 실수", "??", "#b8433a"],
 };
 export const BAD = ["inaccuracy", "mistake", "miss", "blunder"];
 const obj = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
@@ -96,7 +96,7 @@ export function judge(fens, moves, P, i, prev, book, user) {
   const V = voice(side, user), F = features(fen, uci, prevTo), B = isBest ? F : features(fen, bestUci, prevTo), good = pros(F, V), weak = cons(F, V);
   const reply = next.end || mated ? null : next.lines[0], RF = reply ? features(fens[i + 1], reply.pv[0], F.m.captured ? F.m.to : "") : null, RV = voice(F.opp, user);
   const rd = reply ? describe(fens[i + 1], reply.pv[0]) : null, who = side === user ? "내" : "AI";
-  const text = []; let tip = "", brief = "";
+  const text = []; let tip = "", brief = "", code = null; const say = (k, x) => { code ??= { k, ...x }; };
 
   if (!bad) {
     if (kind === "forced") text.push("둘 수 있는 수가 이것뿐이었습니다.");
@@ -113,16 +113,16 @@ export function judge(fens, moves, P, i, prev, book, user) {
     if (good[0] && !(weak[0]?.g >= 2)) text.push(good[0]);
     const d = reply ? swing(fens[i + 1], reply.pv, side) + (F.m.captured ? VAL[F.m.captured] : 0) : 0, bg = swing(fen, best.pv, side), cause = [];
     const hit = weak.find((x) => x.sq && RF?.m.captured && RF.m.to === x.sq);
-    if (reply?.mate > 0) { cause.push(`${RV.ownS} ${reply.mate}수 안에 체크메이트할 수 있게 됐습니다.`); tip = TIP.mate; }
-    else if (best.mate > 0) { cause.push(`${best.mate}수 안에 끝낼 수 있는 체크메이트를 놓쳤습니다.`); tip = TIP.missmate; }
+    if (reply?.mate > 0) { say("mate", { n: reply.mate }); cause.push(`${RV.ownS} ${reply.mate}수 안에 체크메이트할 수 있게 됐습니다.`); tip = TIP.mate; }
+    else if (best.mate > 0) { say("missmate", { n: best.mate }); cause.push(`${best.mate}수 안에 끝낼 수 있는 체크메이트를 놓쳤습니다.`); tip = TIP.missmate; }
     if (next.end && !mated) cause.push("유리하게 이어 갈 수 있었는데 무승부가 됐습니다.");
-    if (hit) { cause.push(hit.t); tip ||= TIP[hit.k]; }
-    else if (RF?.fork && !(reply.mate > 0)) { cause.push(`${RV.ownS} ${josa(PN[RF.m.piece], "으로/로")} ${josa(at(RF.fork[0]), "과/와")} ${josa(at(RF.fork[1]), "을/를")} 동시에 공격하는 포크를 허용했습니다.`); tip ||= TIP.fork; }
-    if (d <= -1 && d < bg - 0.5 && !(reply?.mate > 0)) { const later = hit || RF?.fork ? null : laterLoss(fens[i + 1], reply.pv, side); cause.push(`${later ? `몇 수 뒤 ${V.oppS} ${josa(at(later), "을/를")} 잡게 됩니다. ` : ""}예상 수순대로면 ${points(-d)} 손해를 봅니다.`); tip ||= TIP.hang; }
+    if (hit) { say(hit.k, { sq: hit.sq, type: after.get(hit.sq)?.type, moved: hit.sq === F.m.to }); cause.push(hit.t); tip ||= TIP[hit.k]; }
+    else if (RF?.fork && !(reply.mate > 0)) { say("fork", { by: RF.m.piece, a: RF.fork[0], b: RF.fork[1] }); cause.push(`${RV.ownS} ${josa(PN[RF.m.piece], "으로/로")} ${josa(at(RF.fork[0]), "과/와")} ${josa(at(RF.fork[1]), "을/를")} 동시에 공격하는 포크를 허용했습니다.`); tip ||= TIP.fork; }
+    if (d <= -1 && d < bg - 0.5 && !(reply?.mate > 0)) { const later = hit || RF?.fork ? null : laterLoss(fens[i + 1], reply.pv, side); say("loss", { n: -d, later }); cause.push(`${later ? `몇 수 뒤 ${V.oppS} ${josa(at(later), "을/를")} 잡게 됩니다. ` : ""}예상 수순대로면 ${points(-d)} 손해를 봅니다.`); tip ||= TIP.hang; }
     else if (B.gain >= 2 || (bg >= 2 && bg > d + 1)) {
-      if (!(best.mate > 0)) cause.push(B.gain >= 2 ? `잡을 수 있던 ${V.opp} ${josa(PN[B.m.captured], "을/를")} 놓쳤습니다.` : `더 좋은 수로 ${points(bg)}만큼 앞서 갈 기회가 있었습니다.`); tip ||= TIP.missgain;
+      say("gain", { type: B.gain >= 2 ? B.m.captured : null }); if (!(best.mate > 0)) cause.push(B.gain >= 2 ? `잡을 수 있던 ${V.opp} ${josa(PN[B.m.captured], "을/를")} 놓쳤습니다.` : `더 좋은 수로 ${points(bg)}만큼 앞서 갈 기회가 있었습니다.`); tip ||= TIP.missgain;
     }
-    const soft = weak.find((x) => !x.sq); if (soft && cause.length < 2) { cause.push(soft.t); tip ||= TIP[soft.k] ?? ""; }
+    const soft = weak.find((x) => !x.sq); if (soft && cause.length < 2) { say(soft.k, { t: soft.t }); cause.push(soft.t); tip ||= TIP[soft.k] ?? ""; }
     if (!cause.length && prev && BAD.includes(prev.kind)) cause.push(`${V.opp} 직전 수(${prev.me.san})가 정확하지 않았는데, 그 기회를 살리지 못했습니다.`);
     if (!cause.length) cause.push(`${side === user ? "AI" : "나"}에게 좋은 응수(${rd.san})를 허용합니다.`);
     if (text.length) cause[0] = "하지만 " + cause[0];
@@ -136,7 +136,7 @@ export function judge(fens, moves, P, i, prev, book, user) {
   if (!isBest && B.gain < 1 && !(best.mate > 0)) { const g = swing(fen, best.pv, side); if (g >= 1) why.push(`예상 수순대로면 ${points(g)} 이득으로 이어집니다.`); }
   if (!isBest && best.mate > 0) why.unshift(`${best.mate}수 안에 체크메이트로 끝낼 수 있습니다.`);
   if (!isBest && !why.length) why.push("눈에 띄는 전술은 없지만, 이어지는 수순에서 형세를 가장 잘 지킵니다.");
-  return { text, tip: side === user ? tip : "", brief,
+  return { text, tip: side === user ? tip : "", brief, code, F, RF, sac,
     better: isBest || kind === "forced" || kind === "book" || mated ? null : { ...bd, ev: evalText(best, side === "w"), why }, reply: rd ? { ...rd, why: pros(RF, RV).slice(0, 2) } : null };
   };
   let memo;
