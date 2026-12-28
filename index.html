@@ -58,7 +58,7 @@ input[type=range]{width:100%;height:44px;accent-color:var(--main);margin:0}
 .sw{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;margin-bottom:12px;cursor:pointer}.sw small{display:block;font-size:14px;color:var(--soft)}
 .sw input{appearance:none;-webkit-appearance:none;flex:none;width:50px;height:30px;border-radius:15px;background:color-mix(in srgb,var(--soft) 55%,var(--bg));position:relative;margin:0;cursor:pointer;transition:background .15s}.sw input::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .15s}.sw input:checked{background:var(--main)}.sw input:checked::after{transform:translateX(20px);background:var(--mainink)}
 .play header{display:none}#opInfo{flex:1;text-align:right}.ch .left>.bar,.play:not(.over) #more,body:not(.play) .left>.bar{display:none}
-#cev{position:relative;height:24px;margin:10px 16px 8px;background:#3a4649;border-radius:6px;overflow:hidden}#cev i{display:block;height:100%;width:50%;background:#f6f4ea;transition:width .3s}#cev span{position:absolute;inset:0 8px;font-size:13px;font-weight:600;line-height:24px;color:#1c1c1c;font-variant-numeric:tabular-nums}#cev.blk span{text-align:right;color:#fff}
+#ctop{display:flex;align-items:center;gap:8px;margin:8px 16px 6px;height:28px}#cev{position:relative;flex:1;height:24px;background:#3a4649;border-radius:6px;overflow:hidden}#cev i{display:block;height:100%;width:50%;background:#f6f4ea;transition:width .3s}#cev span{position:absolute;inset:0 8px;font-size:13px;font-weight:600;line-height:24px;color:#1c1c1c;font-variant-numeric:tabular-nums}#cev.blk span{text-align:right;color:#fff}
 #ctalk{display:grid;grid-template-columns:62px minmax(0,1fr);gap:12px;align-items:end;height:176px;padding:0 16px 8px 12px}#cface{text-align:center}#cface svg{display:block;width:56px;height:56px;margin:auto}#coachX{min-height:32px;padding:2px 4px;font-size:13px;background:none;color:var(--soft)}
 #coachT{display:flex;flex-direction:column;justify-content:flex-end;gap:7px;height:168px}#coachT p{position:relative;margin:0;padding:8px 13px;background:var(--card);border:1px solid var(--line);border-radius:12px;font-size:15px;line-height:1.42;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;flex:none;max-height:125px}#coachT p.k{border-left:5px solid var(--k);padding-left:11px}#coachT p:last-child:not(.k):not(.dots){background:var(--tint);border-color:transparent}#coachT .dots{align-self:start;color:var(--soft)}
 .tools button{background:none;display:grid;justify-items:center;gap:2px;font-size:13px;color:var(--soft)}#opt svg{color:#6f9fc8}#resign svg{color:#d98274}#hint svg{color:#d9ab45}#undo svg{color:#57ab9f}.tools svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.800;stroke-linecap:round;stroke-linejoin:round}
@@ -66,6 +66,9 @@ dialog{width:min(100%,520px);max-width:none;margin:auto auto 0;border:0;border-r
 #detT .h{display:flex;align-items:center;gap:8px;margin-bottom:4px}#detT .h em{width:24px;height:24px}#detT p{margin-bottom:16px}
 .rv #coach{display:none}
 .tone{grid-template-columns:1fr 1fr}#sheet .tone{background:var(--fill)}#sheet .seg input:checked+span{background:var(--bg)}
+.clk{flex:none;min-width:62px;text-align:center;padding:3px 8px;border-radius:6px;background:var(--fill);color:var(--soft);font-size:17px;font-weight:700;line-height:22px;font-variant-numeric:tabular-nums}.clk.run{background:var(--main);color:var(--mainink)}.clk.low{color:var(--red)}.clk.run.low{background:#c9402f;color:#fff}#myInfo{margin-left:auto}
+#times{grid-template-columns:1.25fr repeat(4,minmax(0,1fr))}#times span{font-size:15px}
+body:not(.play):not(.rv) #board{width:60%;margin:0 auto 4px}body:not(.play):not(.rv) .sq i{display:none}
 /* 접어 둔 항목 */
 #more details{border-top:1px solid var(--line)}#more details:last-child{border-bottom:1px solid var(--line)}#more details>div{padding:2px 0 14px}
 summary{cursor:pointer;min-height:50px;display:flex;align-items:center;justify-content:space-between;list-style:none}summary::-webkit-details-marker{display:none}summary::after{content:"＋";color:var(--soft)}details[open]>summary::after{content:"－"}
@@ -89,7 +92,7 @@ summary{cursor:pointer;min-height:50px;display:flex;align-items:center;justify-c
 .graph{position:relative;height:84px;background:#3a4649;border-radius:6px;cursor:pointer;margin:12px 0 0;border:1px solid var(--line)}.graph svg{position:absolute;inset:0;width:100%;height:100%;border-radius:5px}.graph .w{fill:#f6f4ea}.graph .m{stroke:#9a9a9a;stroke-width:1;vector-effect:non-scaling-stroke}.graph i{position:absolute;width:10px;height:10px;margin:-5px;border-radius:50%;border:1.5px solid #fff}
 .key{display:flex;gap:12px;align-items:center;width:100%;text-align:left;padding:10px 0;background:none;border-radius:0;border-top:1px solid var(--line)}.key em{width:28px;height:28px}.key b,.key span span{display:block}.key b{font-weight:600}.key span span{font-size:14px;color:var(--soft);line-height:1.45}
 #report table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}#report td,#report th{padding:7px 0;text-align:center;font-weight:400}#report td{width:28%;font-weight:600}#report tr:first-child th{color:var(--soft);font-size:14px}#report th em{width:22px;height:22px;font-size:11px;margin-right:8px}
-@media(min-width:900px){.app{display:grid;grid-template-columns:minmax(0,min(600px,calc(100vh - 130px))) minmax(320px,1fr);gap:24px;padding:12px 24px;justify-content:center}.right{padding-top:44px}header,.bar{padding-inline:2px}.rv .right{padding-top:0}#rnav button,#rnav .go{flex:0 1 180px}}
+@media(min-width:900px){body:not(.play):not(.rv) #board{width:100%}.app{display:grid;grid-template-columns:minmax(0,min(600px,calc(100vh - 130px))) minmax(320px,1fr);gap:24px;padding:12px 24px;justify-content:center}.right{padding-top:44px}header,.bar{padding-inline:2px}.rv .right{padding-top:0}#rnav button,#rnav .go{flex:0 1 180px}}
 </style></head><body>
 <div class="app">
 <div id="rtop"><button id="rX" aria-label="리뷰 닫기">✕</button><b id="rT" role="status">경기 리포트</b><button id="rS">리포트</button></div>
@@ -97,19 +100,20 @@ summary{cursor:pointer;min-height:50px;display:flex;align-items:center;justify-c
 <div class="left">
 <header><h1>체스</h1><span id="net" role="status">확인 중</span></header>
 <div id="coach" hidden>
-<div id="cev" role="img"><i></i><span></span></div>
+<div id="ctop"><time id="copClk" class="clk" hidden></time><div id="cev" role="img"><i></i><span></span></div><time id="cmyClk" class="clk" hidden></time></div>
 <div id="ctalk"><div id="cface"><svg viewBox="0 0 64 64" role="img" aria-label="부엉이 코치"><path d="M11 27 9 7l13 7M53 27l2-20-13 7" fill="#8b6f56"/><path d="M11 64V30c0-14 8-20 21-20s21 6 21 20v34z" fill="#8b6f56"/><path d="M20 64c0-13 5-19 12-19s12 6 12 19z" fill="#ecdcc2"/><circle cx="22.500" cy="28" r="9.500" fill="#fffdf5" stroke="#5a4434" stroke-width="2"/><circle cx="41.500" cy="28" r="9.500" fill="#fffdf5" stroke="#5a4434" stroke-width="2"/><circle cx="24" cy="28.500" r="4" fill="#22201e"/><circle cx="40" cy="28.500" r="4" fill="#22201e"/><path d="m32 33 3.500 4.500L32 43l-3.500-5.500z" fill="#e39a3b"/></svg><button id="coachX">자세히</button></div><div id="coachT" role="status" aria-live="polite"></div></div>
 </div>
-<div class="bar"><b id="opName">AI</b><span id="opInfo"></span></div>
+<div class="bar"><b id="opName">AI</b><span id="opInfo"></span><time id="opClk" class="clk" hidden></time></div>
 <div id="board" role="group" aria-label="체스판"></div>
 <div id="ev" role="img" hidden><i></i></div>
-<div class="bar"><b id="turn" role="status">상대를 고르세요</b><span id="myInfo"></span></div>
+<div class="bar"><b id="turn" role="status">상대를 고르세요</b><span id="myInfo"></span><time id="myClk" class="clk" hidden></time></div>
 </div>
 <div class="right">
 <section id="setup">
 <div class="num"><output id="lvOut" for="lv">1200</output><span id="lvWhat" class="sm"></span></div>
 <div class="lv"><button id="lvDn" aria-label="상대 점수 낮추기">−</button><input id="lv" type="range" aria-label="상대 점수"><button id="lvUp" aria-label="상대 점수 높이기">+</button></div>
 <fieldset class="seg" aria-label="내 색"><label><input type="radio" name="col" value="w" checked><span>백</span></label><label><input type="radio" name="col" value="r"><span>무작위</span></label><label><input type="radio" name="col" value="b"><span>흑</span></label></fieldset>
+<div class="seg" id="times" role="radiogroup" aria-label="제한 시간"></div>
 <label class="sw"><span>코치와 두기<small>내 수와 형세를 설명합니다</small></span><input type="checkbox" role="switch" id="coachOn"></label><div class="seg tone" role="radiogroup" aria-label="코치 말투"></div>
 <button id="start" class="go wide">새 대국 시작</button>
 <button id="resume" class="wide" hidden>두던 대국 이어서 두기</button>
