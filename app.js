@@ -1,7 +1,7 @@
 import { Chess } from "./chess.js";
 import { LEVELS, HOW } from "./levels.js";
 import { PIECES } from "./pieces.js";
-import { KIND, BAD, judge, accuracy, winOf } from "./review.js";
+import { KIND, BAD, judge, accuracy, winOf, explainStep, report, grade as gradeWord } from "./review.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -165,13 +165,14 @@ for (let i = 0; i < 64; i++) { const b = document.createElement("button"); b.cla
 const arrows = document.createElement("div"); arrows.id = "arrows"; board.append(arrows);
 
 function draw(anim) {
+  document.body.classList.toggle("rv", !!R); document.body.classList.toggle("rep", R?.tab === "rep");
   const line = R?.line, pos = line ? new Chess(line.fens[line.k]) : live() ? chess : new Chess(fens[view]);
   const rev = (G?.color === "b") !== flip;
   const last = line ? (line.k ? uciObj(line.pv[line.k - 1]) : null) : view > 0 && G ? uciObj(G.moves[view - 1]) : null;
   const j = !line && view > 0 ? R?.J[view - 1] : null;
   const badge = j ? { s: last.to, html: `<em style="background:${KIND[j.kind][2]}">${KIND[j.kind][1]}</em>` } : null;
   if (j || line) board.style.setProperty("--mark", j ? KIND[j.kind][2] : "#4f8a3c"); else board.style.removeProperty("--mark");
-  arrows.innerHTML = j && !j.isBest && !["book", "forced"].includes(j.kind) ? arrow(j.bestUci, rev) : "";
+arrows.innerHTML = !j ? "" : (j.d.better ? arrow(j.bestUci, rev, "#3f8a45") : "") + (j.bad && R.P[view]?.lines ? arrow(R.P[view].lines[0].pv[0], rev, "#c2483f") : "");
   const legal = sel ? chess.moves({ square: sel, verbose: true }) : [];
   const chk = pos.inCheck() ? pos.turn() : null;
   let bal = 0;
@@ -196,14 +197,14 @@ function draw(anim) {
   const think = busy && G && !G.over;
   $("opName").textContent = `AI ${G ? G.level : level}`;
   $("opInfo").textContent = R ? "" : think ? waiting() : me < 0 ? `기물 +${-me}` : "";
-  $("turn").textContent = R ? "경기 리뷰" : !G ? "상대를 골라 시작하세요" : G.over && live() ? "대국 종료" : !live() ? "지난 수를 보는 중" : chess.turn() === G.color ? (chk ? "체크입니다. 내 차례" : "내 차례") : "상대 차례";
+  $("turn").textContent = !G ? "상대를 골라 시작하세요" : G.over && live() ? "대국 종료" : !live() ? "지난 수를 보는 중" : chess.turn() === G.color ? (chk ? "체크입니다. 내 차례" : "내 차례") : "상대 차례";
   panels();
 }
-function arrow(u, rev) { // 최선의 수 화살표
+function arrow(u, rev, col) { // 초록: 더 좋은 수, 빨강: 상대의 응수
   const xy = (s) => { const f = s.charCodeAt(0) - 97, r = +s[1] - 1; return rev ? [7.5 - f, r + 0.5] : [f + 0.5, 7.5 - r]; };
   const [x, y] = xy(u.slice(0, 2)), [X, Y] = xy(u.slice(2, 4)), n = Math.hypot(X - x, Y - y), a = (X - x) / n, b = (Y - y) / n;
   const hx = X - a * 0.42, hy = Y - b * 0.42;
-  return `<svg viewBox="0 0 8 8"><path d="M${x + a * 0.25} ${y + b * 0.25}L${hx} ${hy}" stroke-width=".16"/><path d="M${X - a * 0.08} ${Y - b * 0.08}L${hx - b * 0.24} ${hy + a * 0.24}L${hx + b * 0.24} ${hy - a * 0.24}Z" style="stroke:none;fill:#3f8a45"/></svg>`;
+  return `<svg viewBox="0 0 8 8"><path d="M${x + a * 0.25} ${y + b * 0.25}L${hx} ${hy}" stroke-width=".16" style="stroke:${col}"/><path d="M${X - a * 0.08} ${Y - b * 0.08}L${hx - b * 0.24} ${hy + a * 0.24}L${hx + b * 0.24} ${hy - a * 0.24}Z" style="stroke:none;fill:${col}"/></svg>`;
 }
 function waiting() {
   const L = LEVELS.find((x) => x.r === G.level);
@@ -218,7 +219,7 @@ function panels() {
   $("setup").hidden = !!G; $("game").hidden = !G;
   $("ev").hidden = !R;
   if (!G) return;
-  $("res").hidden = !G.over || !!R; $("tools").hidden = !!R || !!G.over; $("rev").hidden = $("revMore").hidden = !R;
+  $("res").hidden = !G.over || !!R; $("tools").hidden = !!R || !!G.over; $("revCard").hidden = !R;
   if (G.over) { $("resT").textContent = G.over.text; $("resD").textContent = G.over.detail; }
   $("undo").disabled = !!G.over || G.moves.length < (G.color === "w" ? 1 : 2);
   $("hint").disabled = !myTurn() || !!busy; $("resign").disabled = !!G.over;
@@ -353,10 +354,16 @@ $("resign").onclick = () => {
   if (Date.now() - armed > 3000) { armed = Date.now(); $("resign").textContent = "정말요?"; setTimeout(() => ($("resign").textContent = "기권"), 3000); return; }
   armed = 0; $("resign").textContent = "기권"; token++; busy = 0; finish(0, "기권"); draw();
 };
-const go = (i) => { if (R) R.line = null; view = Math.max(0, Math.min(fens.length - 1, i)); sel = null; draw(); };
-$("pv").onclick = () => go(view - 1); $("nx").onclick = () => go(view + 1);
+const go = (i) => { if (R) { R.line = null; R.tab = "mv"; } view = Math.max(0, Math.min(fens.length - 1, i)); sel = null; draw(); };
+$("pv").onclick = () => step(-1); $("nx").onclick = () => step(1);
+function step(d) {
+  const L = R?.line;
+  if (L) { L.k = Math.max(0, Math.min(L.pv.length, L.k + d)); return draw(d > 0); }
+  const to = view + d; if (to < 0 || to >= fens.length) return;
+  view = to; sel = null; draw(d > 0);
+}
 $("moves").onclick = (e) => { const i = e.target.closest("button")?.dataset.i; if (i) go(+i); };
-addEventListener("keydown", (e) => { if (!G || e.target.matches?.("input")) return; if (e.key === "ArrowLeft") go(view - 1); if (e.key === "ArrowRight") go(view + 1); });
+addEventListener("keydown", (e) => { if (!G || e.target.matches?.("input")) return; if (e.key === "ArrowLeft") step(-1); if (e.key === "ArrowRight") step(1); });
 $("copy").onclick = async () => {
   const s = G.score ?? recs.at(-1)?.score, w = s === 0.5 ? "1/2-1/2" : (s === 1) === (G.color === "w") ? "1-0" : "0-1";
   const names = G.color === "w" ? ["나", `AI ${G.level}`] : [`AI ${G.level}`, "나"];
@@ -421,12 +428,11 @@ async function openReview(g, deep) {
   if (g !== G) { G = { moves: [...g.moves], color: g.color, level: g.level, assisted: false, over: g.over, score: g.score, t: g.t }; saveG(); flip = false; replay(); }
   G.t ??= recs.at(-1)?.t ?? Date.now();
   const saved = games.find((x) => x.t === G.t)?.P;
-  const my = (R = { P: deep ? [] : [...(saved ?? [])], J: [], line: null, deep, err: null, busy: true });
-  if (!deep) { sel = hintMv = null; view = 1; }
-  draw(); if (!deep) document.querySelector("header").scrollIntoView();
+  const my = (R = { tab: "rep", P: deep ? [] : [...(saved ?? [])], J: [], line: null, deep, err: null, busy: true });
+  sel = hintMv = null; view = 0; draw(); scrollTo(0, 0);
   const bk = await loadBook(); if (R !== my) return;
   const n = G.moves.length, terminal = chess.isGameOver();
-  const grade = () => { while (my.J.length < n && my.P[my.J.length + 1]) { const i = my.J.length; my.J.push(judge(fens, G.moves, my.P, i, my.J[i - 1], bk)); } };
+  const grade = () => { while (my.J.length < n && my.P[my.J.length + 1]) { const i = my.J.length; my.J.push(judge(fens, G.moves, my.P, i, my.J[i - 1], bk, G.color)); } };
   try {
     if (my.P.length <= n) {
       const sfgo = await stockfish();
@@ -454,54 +460,103 @@ async function openReview(g, deep) {
   } catch (e) { if (R !== my) return; my.err = String(e?.message || e); }
   my.busy = false; draw();
 }
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const badgeEl = (k) => { const e = el("em", "", KIND[k][1]); e.style.background = KIND[k][2]; return e; };
+const moveNo = (i) => `${(i >> 1) + 1}${i % 2 ? "…" : "."}`;
+const per = (x) => Math.round(x * 100) + "%";
+// 엔진 예상 수순을 기보 표기로
+function sanLine(fen, pv, max = 6) {
+  const c = new Chess(fen), o = { pv: [], san: [], fens: [c.fen()] };
+  for (const u of pv.slice(0, max)) { try { o.san.push(c.move(uciObj(u)).san); } catch { break; } o.pv.push(u); o.fens.push(c.fen()); }
+  return o;
+}
+function lineBox(cls, title, sub, why, fen, pv, name) {
+  const b = el("section", "lb " + cls), h = el("h3", "", title); if (sub) h.append(el("span", "", sub)); b.append(h);
+  if (why.length) b.append(el("p", "", why.join(" ")));
+  const L = sanLine(fen, pv, 8), r = el("div", "ln"), t = el("span", "", L.san.slice(0, 5).join("  ") + (L.san.length > 5 ? " …" : "")), v = el("button", "", "판에서 보기");
+  v.onclick = () => { R.line = { ...L, k: 1, name }; draw(true); scrollTo(0, 0); };
+  r.append(t, v); b.append(r); return b;
+}
 function drawReview() {
-  const n = G.moves.length, done = R.J.length, j = view ? R.J[view - 1] : null, L = R.line;
-  $("revProg").hidden = !R.busy; $("revProg").querySelector("span").textContent = `${R.deep ? "더 깊게 " : ""}분석 중 ${done}/${n}수`; $("revProg").querySelector("i").style.width = (100 * done) / n + "%";
-  const card = $("revCard"); card.replaceChildren();
-  const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
-  if (R.err) card.append(el("p", "", `분석하지 못했습니다(${R.err}). 리뷰를 닫았다가 다시 열어 보세요.`));
-  else if (L) {
-    card.append(el("b", "", `최선 수순 ${L.k}/${L.pv.length}`), el("p", "", "엔진이 예상한 진행입니다. 버튼으로 한 수씩 넘겨 보세요."), el("p", "ln", L.san.map((s, i) => (i === L.k - 1 ? `[${s}]` : s)).join("  ")));
-    const row = el("div", "row"), a = el("button", "", "이전"), b = el("button", "", "다음"), c = el("button", "", "경기로 돌아가기");
-    a.disabled = !L.k; b.disabled = L.k === L.pv.length; a.onclick = () => { L.k--; draw(); }; b.onclick = () => { L.k++; draw(true); }; c.onclick = () => { R.line = null; draw(); };
-    row.append(a, b, c); card.append(row);
-  } else if (!view) card.append(el("b", "", "시작 국면"), el("p", "", "다음(›)을 누르면 첫 수부터 봅니다."));
-  else if (!j) card.append(el("b", "", "이 수는 아직 분석 중입니다"), el("p", "", "분석이 끝난 수부터 볼 수 있습니다."));
-  else {
-    const h = el("div", "rh"), em = el("em", "", KIND[j.kind][1]); em.style.background = KIND[j.kind][2];
-    const t = el("div"); t.append(el("b", "", `${j.me.san} · ${KIND[j.kind][0]}`), el("span", "", `${j.side === G.color ? "나" : "AI"} · ${j.me.ko}`));
-    h.append(em, t, el("strong", "", j.evalNow)); card.append(h, el("p", "", j.text));
-    if (j.name) card.append(el("p", "ln", j.name));
-    if (!j.isBest && !["book", "forced"].includes(j.kind)) {
-      card.append(el("p", "bst", `최선: ${j.best.san} (${j.best.ko}) · ${j.evalBest}`));
-      const b = el("button", "", "최선 수순 보기");
-      b.onclick = () => {
-        const c = new Chess(fens[view - 1]), pv = [], san = [], fs = [c.fen()];
-        for (const u of R.P[view - 1].lines[0].pv.slice(0, 8)) { try { san.push(c.move(uciObj(u)).san); } catch { break; } pv.push(u); fs.push(c.fen()); }
-        R.line = { pv, san, fens: fs, k: 1 }; draw(true);
-      };
-      card.append(b);
-    }
-  }
+  const n = G.moves.length, done = R.J.length, j = view ? R.J[view - 1] : null, L = R.line, rep = R.tab === "rep", ai = G.color === "w" ? "b" : "w";
+  // 아래 버튼
+  $("rNext").textContent = rep ? "한 수씩 보기" : L ? "다음 ›" : view === n ? "리포트 보기" : "다음 ›";
+  $("rPrev").hidden = $("rKey").hidden = rep; $("rPrev").disabled = L ? !L.k : view === 0; $("rNext").disabled = L ? L.k === L.pv.length : rep && !done;
+  $("rKey").textContent = L ? "경기로" : "다음 실수"; $("rKey").disabled = !L && !R.J.some((x, i) => i >= view && x.side === G.color && x.bad);
+  $("rT").textContent = rep ? "경기 리포트" : L ? L.name : R.busy ? `분석 중 ${done}/${n}` : `${Math.min(view, n)} / ${n}수`;
+  $("rS").hidden = rep;
+  // 형세 막대
   const pi = R.P[view], bw = pi?.lines ? winOf(pi.lines[0]) : 0.5, w = j ? j.wWhite : view % 2 ? 1 - bw : bw;
-  $("ev").firstElementChild.style.width = w * 100 + "%"; $("ev").setAttribute("aria-label", `백의 기대 승률 ${Math.round(w * 100)}%`);
-  $("bad").disabled = !R.J.some((x, i) => i >= view && x.side === G.color && BAD.includes(x.kind));
-  // 형세 그래프
-  const W = 300, H = 80, X = (i) => (n ? (i / n) * W : 0), pts = [0.5, ...R.J.map((x) => x.wWhite)].map((v, i) => `${X(i).toFixed(1)},${(H - v * H).toFixed(1)}`);
-  $("graph").innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path class="w" d="M0,${H}L${pts.join("L")}L${X(done).toFixed(1)},${H}Z"/><path class="m" d="M0,${H / 2}H${W}"/><path class="c" d="M${X(view)},0V${H}"/></svg>` +
-    R.J.map((x, i) => (x.side === G.color && [...BAD, "brilliant", "great"].includes(x.kind) ? `<i style="left:${(100 * (i + 1)) / n}%;top:${100 - x.wWhite * 100}%;background:${KIND[x.kind][2]}"></i>` : "")).join("");
-  // 요약
-  const acc = accuracy(R.J), o = G.color === "w" ? "b" : "w", cnt = (k, s) => R.J.filter((x) => x.kind === k && x.side === s).length, f = (v) => (R.busy || v == null ? "–" : v.toFixed(1));
-  $("sum").innerHTML = `<tr><th></th><th>나</th><th>AI ${+G.level}</th></tr><tr class="ac"><th>정확도</th><td>${f(acc[G.color])}</td><td>${f(acc[o])}</td></tr>` +
-    Object.entries(KIND).map(([k, v]) => [k, v, cnt(k, G.color), cnt(k, o)]).filter((x) => x[2] + x[3]).map(([, v, a, b]) => `<tr><th><em style="background:${v[2]}">${v[1]}</em>${v[0]}</th><td>${a}</td><td>${b}</td></tr>`).join("");
-  $("deeper").hidden = R.busy || !!R.deep;
+  $("ev").firstElementChild.style.width = w * 100 + "%"; $("ev").setAttribute("aria-label", `백의 기대 승률 ${per(w)}`);
+  if (rep) return drawReport();
+  const card = $("revCard"); card.replaceChildren();
+  if (R.err) return card.append(el("p", "", `분석하지 못했습니다(${R.err}). 리뷰를 닫았다가 다시 열어 보세요.`));
+  if (L) {
+    const x = L.k ? explainStep(L.fens[L.k - 1], L.pv[L.k - 1], L.k > 1 ? L.pv[L.k - 2].slice(2, 4) : "", G.color) : null;
+    const h = el("div", "rh"), t = el("div"); t.append(el("b", "", x ? x.san : "수순 시작"), el("span", "", x ? `${x.side === G.color ? "나" : "AI"} · ${x.ko}` : "")); h.append(t, el("strong", "", `${L.k}/${L.pv.length}`));
+    card.append(h, el("p", "", x ? x.why.join(" ") : "다음을 누르면 엔진이 예상한 수순을 한 수씩 보여 줍니다."));
+    const r = el("p", "sq2"); L.san.forEach((s, i) => { const b = el("button", i === L.k - 1 ? "on" : "", s); b.onclick = () => { L.k = i + 1; draw(); }; r.append(b); }); card.append(r);
+    return card.append(el("p", "nt", "엔진이 예상한 진행이며, 실제로 둔 수가 아닙니다."));
+  }
+  if (!view) return card.append(el("p", "", "시작 국면입니다. ‘다음’을 누르면 첫 수부터 살펴봅니다."));
+  if (!j) return card.append(el("p", "", "이 수는 아직 분석 중입니다. 잠시만 기다려 주세요."));
+  const mine = j.side === G.color, d = j.d, h = el("div", "rh"), t = el("div");
+  t.append(el("b", "", `${moveNo(view - 1)} ${j.me.san}`), el("span", "", `${mine ? "나" : "AI"} · ${j.me.ko}`));
+  const k = el("strong", "", KIND[j.kind][0]); k.style.color = KIND[j.kind][2];
+  h.append(badgeEl(j.kind), t, k); card.append(h, el("p", "main", d.text.join(" ")));
+  const chips = el("div", "chips");
+  chips.append(el("span", "", `평가 ${j.evalNow}`));
+  if (j.state) chips.append(el("span", "", `${mine ? "나" : "AI"}: ${j.state}`));
+  chips.append(el("span", "", j.loss >= 0.02 ? `기대 승률 ${per(j.wBest)} → ${per(j.wAfter)}` : `기대 승률 ${per(j.wAfter)}`));
+  card.append(chips);
+  if (j.name) card.append(el("p", "nt", `오프닝: ${j.name}`));
+  const next = R.P[view]?.lines?.[0], who = mine ? "AI" : "나";
+  if (j.bad && d.reply) card.append(lineBox("red", `${who}의 가장 좋은 응수`, d.reply.san, d.reply.why, fens[view], next.pv, `${who}의 응수`));
+  if (d.better) card.append(lineBox("green", j.bad ? "더 좋은 수" : "엔진의 첫 선택", `${d.better.san} (${d.better.ko}) · ${d.better.ev}`, d.better.why, fens[view - 1], R.P[view - 1].lines[0].pv, "더 좋은 수순"));
+  if (!j.bad && d.reply) card.append(lineBox("", `예상되는 ${who}의 응수`, d.reply.san, [], fens[view], next.pv, "예상 수순"));
+  if (d.tip) { const b = el("section", "lb tip"); b.append(el("h3", "", "기억할 점"), el("p", "", d.tip)); card.append(b); }
+}
+function drawReport() {
+  const box = $("report"), n = G.moves.length, done = R.J.length, me = G.color, ai = me === "w" ? "b" : "w"; box.replaceChildren();
+  const hero = el("section", "hero"), res = G.score === 1 ? "이겼습니다" : G.score === 0.5 ? "비겼습니다" : G.score === 0 ? "졌습니다" : G.over?.text ?? "";
+  hero.append(el("h2", "", res), el("p", "sm", `AI ${G.level} · ${Math.ceil(n / 2)}수 · 나는 ${me === "w" ? "백" : "흑"}`)); box.append(hero);
+  if (R.err) return box.append(el("p", "pad", `분석하지 못했습니다(${R.err}). 리뷰를 닫았다가 다시 열어 보세요.`));
+  const W = 300, H = 90, X = (i) => (i / n) * W, pts = [0.5, ...R.J.map((x) => x.wWhite)].map((v, i) => `${X(i).toFixed(1)},${(H - v * H).toFixed(1)}`);
+  const graph = el("div", "graph");
+  graph.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path class="w" d="M0,${H}L${pts.join("L")}L${X(done).toFixed(1)},${H}Z"/><path class="m" d="M0,${H / 2}H${W}"/></svg>` +
+    R.J.map((x, i) => (x.side === me && (x.bad && x.kind !== "inaccuracy" || x.kind === "brilliant" || x.kind === "great") ? `<i style="left:${(100 * (i + 1)) / n}%;top:${100 - x.wWhite * 100}%;background:${KIND[x.kind][2]}"></i>` : "")).join("");
+  graph.onclick = (e) => { const r = graph.getBoundingClientRect(); go(Math.max(1, Math.min(done, Math.round(((e.clientX - r.x) / r.width) * n)))); };
+  if (R.busy) {
+    const p = el("section", "pad"), b = el("div", "pg"), i = el("i"); i.style.width = (100 * done) / n + "%"; b.append(i);
+    p.append(el("p", "", `${R.deep ? "더 깊게 " : ""}한 수씩 분석하고 있습니다. ${done}/${n}`), b, graph); return box.append(p);
+  }
+  const acc = accuracy(R.J), rp = report(R.J, fens, me), f = (v) => (v == null ? "–" : v.toFixed(1));
+  const ac = el("section", "acc"); for (const [t, s] of [["나", me], [`AI ${G.level}`, ai]]) { const d = el("div", s === "w" ? "wh" : "bl"); d.append(el("span", "", t), el("b", "", f(acc[s])), el("span", "", "정확도")); ac.append(d); } box.append(ac);
+  // 총평
+  const say = [], mv = (j) => `${moveNo(j.i)} ${j.me.san}`;
+  if (rp.name) say.push(`오프닝은 ${rp.name}이고, ${Math.ceil(rp.bookEnd / 2)}수까지 이론대로 진행됐습니다.`);
+  if (rp.worst) say.push(`가장 아쉬웠던 장면은 ${mv(rp.worst)}입니다. ${rp.worst.d.brief} 기대 승률이 ${per(rp.worst.wBest)}에서 ${per(rp.worst.wAfter)}로 떨어졌습니다.`);
+  else say.push("기대 승률이 크게 떨어진 실수 없이 안정적으로 뒀습니다.");
+  if (rp.gift && R.J[rp.gift.i + 1]) say.push(`AI는 ${mv(rp.gift)}에서 가장 크게 흔들렸고, 나는 그 기회를 ${R.J[rp.gift.i + 1].bad ? "바로 살리지 못했습니다" : "잘 살렸습니다"}.`);
+  const ph = rp.phases.filter((x) => x.me != null).sort((a, b) => a.me - b.me); if (ph.length > 1 && ph.at(-1).me - ph[0].me >= 8) say.push(`구간별로는 ${ph[0].t}에서 실수가 가장 많았습니다.`);
+  const co = el("section", "pad"); co.append(el("h3", "", "총평"), el("p", "", say.join(" ")), graph, el("p", "sm", "밝은 쪽이 넓을수록 백이 유리합니다. 누르면 그 수로 갑니다.")); box.append(co);
+  if (rp.keys.length) {
+    const s = el("section", "pad"); s.append(el("h3", "", "다시 볼 장면"));
+    for (const j of rp.keys) { const b = el("button", "key"), t = el("span"); t.append(el("b", "", `${mv(j)} · ${KIND[j.kind][0]}`), el("span", "", j.d.brief)); b.append(badgeEl(j.kind), t); b.onclick = () => { go(j.i + 1); scrollTo(0, 0); }; s.append(b); }
+    box.append(s);
+  }
+  const cnt = (k, s) => R.J.filter((x) => x.kind === k && x.side === s).length, t = el("section", "pad"), tb = el("table"); t.append(el("h3", "", "수 평가"), tb); box.append(t);
+  tb.innerHTML = `<tr><th>나</th><th></th><th>AI</th></tr>` + rp.phases.map((x) => `<tr><td>${gradeWord(x.me)}</td><th>${x.t}</th><td>${gradeWord(x.ai)}</td></tr>`).join("") +
+    Object.entries(KIND).map(([k, v]) => [v, cnt(k, me), cnt(k, ai)]).filter((x) => x[1] + x[2]).map(([v, a, b]) => `<tr><td>${a}</td><th><em style="background:${v[2]}">${v[1]}</em>${v[0]}</th><td>${b}</td></tr>`).join("");
+  const e = el("section", "pad"); if (!R.deep) { const b = el("button", "wide", "더 깊게 다시 분석"); b.onclick = () => openReview(G, true); e.append(b); }
+  e.append(el("p", "sm", "엔진(Stockfish)의 계산으로 매긴 평가입니다. chess.com과 분류는 비슷하지만 결과는 다를 수 있습니다.")); box.append(e);
 }
 $("review").onclick = () => openReview(G);
-$("deeper").onclick = () => openReview(G, true);
-$("revX").onclick = () => { R = null; view = fens.length - 1; draw(); };
-$("bad").onclick = () => { const i = R.J.findIndex((x, i) => i >= view && x.side === G.color && BAD.includes(x.kind)); if (i >= 0) go(i + 1); };
-$("first").onclick = () => go(0); $("end").onclick = () => go(fens.length - 1);
-$("graph").onclick = (e) => { const r = $("graph").getBoundingClientRect(); go(Math.round(((e.clientX - r.x) / r.width) * G.moves.length)); };
+$("rX").onclick = () => { R = null; view = fens.length - 1; draw(); scrollTo(0, 0); };
+$("rS").onclick = () => { R.line = null; R.tab = "rep"; draw(); scrollTo(0, 0); };
+$("rPrev").onclick = () => { step(-1); scrollTo(0, 0); };
+$("rNext").onclick = () => { if (R.tab === "rep") go(1); else if (!R.line && view === G.moves.length) { R.tab = "rep"; draw(); } else step(1); scrollTo(0, 0); };
+$("rKey").onclick = () => { if (R.line) { R.line = null; draw(); } else { const i = R.J.findIndex((x, i) => i >= view && x.side === G.color && x.bad); if (i >= 0) go(i + 1); } scrollTo(0, 0); };
 $("recs").onclick = (e) => {
   const t = +e.target.dataset?.t, g = games.find((x) => x.t === t); if (!g) return;
   if (G && !G.over) { e.target.textContent = "대국 중"; setTimeout(rating, 1500); return; }
