@@ -1,7 +1,7 @@
 import { Chess } from "./chess.js";
 import { LEVELS, HOW } from "./levels.js";
 import { PIECES } from "./pieces.js";
-import { features, pros, voice, loose, at as pieceAt, josa, sayMine, sayAI } from "./explain.js";
+import { features, sayMine, sayAI, saySituation, situationDetail } from "./explain.js";
 import { KIND, BAD, judge, accuracy, winOf, explainStep, report, bookKey, grade as gradeWord } from "./review.js";
 
 const $ = (id) => document.getElementById(id);
@@ -140,6 +140,7 @@ async function aiMove(level, fen, prior) {
 
 /* ---------- 대국 상태 ---------- */
 const chess = new Chess();
+let motion = store.get("motion", true), flies = [];
 let G = store.get("game", null); // {moves, color, level, assisted, over}
 let fens = [chess.fen()], view = 0, sel = null, flip = false, busy = 0, hintMv = null, token = 0;
 let level = store.get("level", 1200), recs = store.get("recs", []), mine = store.get("mine", null);
@@ -147,11 +148,13 @@ if (!LEVELS.some((l) => l.r === level)) level = LEVELS.reduce((a, b) => (Math.ab
 
 const uciObj = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
 function replay() {
+  clearFly();
   chess.reset(); fens = [chess.fen()];
   for (const u of G?.moves ?? []) { chess.move(uciObj(u)); fens.push(chess.fen()); }
   view = fens.length - 1;
 }
-if (G) { try { replay(); } catch { G = null; chess.reset(); fens = [chess.fen()]; view = 0; } }
+let held = G?.moves && !G.over ? G : null; // 두다 만 대국. 시작 화면에서 이어 둘 수 있음
+G = null; replay();
 
 let skin = store.get("skin", "soft"); if (!PIECES[skin]) skin = "soft";
 let coach = store.get("coach", false);
@@ -163,16 +166,40 @@ const myTurn = () => G && !R && !G.over && live() && chess.turn() === G.color;
 const img = (p) => `<img src="${PIECES[skin][p.color + p.type]}" alt="" draggable="false">`;
 
 const board = $("board"), cells = [];
+let down = null, ghost = null, dragged = false;
 for (let i = 0; i < 64; i++) { const b = document.createElement("button"); b.className = "sq"; board.append(b); cells.push(b); }
 const arrows = document.createElement("div"); arrows.id = "arrows"; board.append(arrows);
 
+/* 말이 판 위를 미끄러져 움직이는 효과. 도착할 때까지 도착 칸에는 원래 있던 말(잡히는 말)을 보여 줍니다. */
+const cellOf = (s) => cells.find((c) => c.dataset.s === s);
+function clearFly() { for (const f of flies) f.el.remove(); flies = []; }
+function fly(piece, from, to, cap, start) { // start: 끌던 손가락 위치에서 시작할 때의 좌표
+  const el = document.createElement("div"), f = { to, cap, el }, w = board.clientWidth / 8, B = board.getBoundingClientRect(), b = cellOf(to).getBoundingClientRect(), a = start ?? cellOf(from).getBoundingClientRect();
+  const x = b.x - B.x, y = b.y - B.y, dx = a.x - b.x, dy = a.y - b.y, d = Math.hypot(dx, dy) / w;
+  el.className = "fly"; el.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${w}px`; el.innerHTML = img(piece); board.append(el); flies.push(f);
+  const ms = start ? 200 : Math.min(560, 270 + d * 50);
+  el.animate([{ transform: `translate(${dx}px,${dy}px) scale(1)` }, { transform: `translate(${dx * 0.5}px,${dy * 0.5}px) scale(1.14)`, offset: 0.5 }, { transform: "none" }], { duration: ms, easing: "cubic-bezier(.4,0,.3,1)" });
+  setTimeout(() => { if (!flies.includes(f)) return; flies = flies.filter((q) => q !== f); el.remove(); draw(); }, ms);
+}
+// 수 하나를 움직임으로 보여 줌. back이면 거꾸로 되돌림. skip이면 끌어서 이미 옮긴 말은 빼고 룩만
+function slide(before, u, back, skip) {
+  if (!motion) return;
+  const c = new Chess(before), m = c.move(uciObj(u)), p = { color: m.color, type: m.piece };
+  if (!skip) back ? fly(p, m.to, m.from) : fly(p, m.from, m.to, m.captured && !m.isEnPassant() ? { color: m.color === "w" ? "b" : "w", type: m.captured } : null);
+  if (m.san.startsWith("O-O")) { const r = m.from[1], [a, b] = m.san.startsWith("O-O-O") ? ["a" + r, "d" + r] : ["h" + r, "f" + r], k = { color: m.color, type: "r" }; back ? fly(k, b, a) : fly(k, a, b); }
+}
+// anim: {before, uci, back, skip}의 목록
 function draw(anim) {
+  if (anim?.length) { clearFly(); paint(); for (const x of anim) slide(x.before, x.uci, x.back, x.skip); }
+  paint();
+}
+function paint() {
   document.body.classList.toggle("play", !!G && !R); document.body.classList.toggle("over", !!G?.over);
   document.body.classList.toggle("rv", !!R); document.body.classList.toggle("rep", R?.tab === "rep");
   const line = R?.line, pos = line ? new Chess(line.fens[line.k]) : live() ? chess : new Chess(fens[view]);
   const rev = (G?.color === "b") !== flip;
   const last = line ? (line.k ? uciObj(line.pv[line.k - 1]) : null) : view > 0 && G ? uciObj(G.moves[view - 1]) : null;
-  const j = line || !view ? null : R ? R.J[view - 1] : coach && coachJ[view - 1]?.key === fens[view] ? coachJ[view - 1].j : null;
+  const j = line || !view ? null : R ? R.J[view - 1] : coach && coachJ[view - 1]?.key === fens[view] && (view % 2 === 1) === (G.color === "w") ? coachJ[view - 1].j : null;
   const badge = j ? { s: last.to, html: `<em style="background:${KIND[j.kind][2]}">${KIND[j.kind][1]}</em>` } : null;
   if (j && R) board.style.setProperty("--mark", KIND[j.kind][2]); else board.style.removeProperty("--mark");
 arrows.innerHTML = !j || !R ? "" : (j.d.better ? arrow(j.bestUci, rev, "#3d7a4c") : "") + (j.bad && R.P[view]?.lines ? arrow(R.P[view].lines[0].pv[0], rev, "#b8433a") : "");
@@ -185,16 +212,11 @@ arrows.innerHTML = !j || !R ? "" : (j.d.better ? arrow(j.bestUci, rev, "#3d7a4c"
     if (p) bal += p.color === "w" ? VAL[p.type] : -VAL[p.type];
     c.dataset.s = s;
     c.className = "sq" + ((f + r) % 2 ? " d" : "") + (last && (last.from === s || last.to === s) ? " last" : "") + (sel === s ? " sel" : "") +
-      (hintMv && (hintMv.from === s || hintMv.to === s) ? " hint" : "") + (t ? " to" + (p || t.isEnPassant?.() ? " cap" : "") : "") + (p?.type === "k" && p.color === chk ? " chk" : "");
-    c.innerHTML = (p ? img(p) : "") + (badge?.s === s ? badge.html : "") + (i % 8 === 0 ? `<i class="r">${r}</i>` : "") + (i > 55 ? `<i class="f">${"abcdefgh"[f]}</i>` : "");
+      (hintMv && (hintMv.from === s || hintMv.to === s) ? " hint" : "") + (t ? " to" + (p || t.isEnPassant?.() ? " cap" : "") : "") + (p?.type === "k" && p.color === chk ? " chk" : "") + (ghost && down?.s === s ? " drag" : "");
+    const fl = flies.find((x) => x.to === s);
+    c.innerHTML = (fl ? (fl.cap ? img(fl.cap) : "") : p ? img(p) : "") + (badge?.s === s && !fl ? badge.html : "") + (i % 8 === 0 ? `<i class="r">${r}</i>` : "") + (i > 55 ? `<i class="f">${"abcdefgh"[f]}</i>` : "");
     c.setAttribute("aria-label", s + (p ? ` ${p.color === "w" ? "흰" : "검은"} ${NAME[p.type]}` : " 빈칸") + (t ? ", 이동 가능" : ""));
   });
-  if (anim && last && !matchMedia("(prefers-reduced-motion:reduce)").matches) {
-    const a = cells.find((c) => c.dataset.s === last.from), b = cells.find((c) => c.dataset.s === last.to);
-    const A = a.getBoundingClientRect(), B = b.getBoundingClientRect(), g = b.querySelector("img");
-    b.style.zIndex = 2;
-    g?.animate?.([{ transform: `translate(${A.x - B.x}px,${A.y - B.y}px)` }, { transform: "none" }], { duration: 170, easing: "ease-out" }).finished.finally(() => (b.style.zIndex = "")).catch(() => {});
-  }
   const me = G?.color === "b" ? -bal : bal;
   $("myInfo").textContent = me > 0 ? `기물 +${me}` : "";
   const think = busy && G && !G.over;
@@ -220,6 +242,7 @@ setInterval(() => { if (busy && G && !G.over) { $("opInfo").textContent = waitin
 let shownMoves = "";
 function panels() {
   $("setup").hidden = !!G; $("game").hidden = !G;
+  $("resume").hidden = !held; if (held) $("resume").textContent = `두던 대국 이어서 두기 · AI ${held.level}`;
   $("ev").hidden = !R; $("coach").hidden = !coach || !G || !!R; document.body.classList.toggle("ch", coach && !!G && !R);
   if (!G) return;
   $("res").hidden = !G.over || !!R; $("tools").hidden = !!R || !!G.over; $("revCard").hidden = !R;
@@ -238,7 +261,7 @@ function panels() {
   }
 }
 
-const saveG = () => store.set("game", G);
+const saveG = () => store.set("game", G && !G.over ? G : held);
 // 리뷰용 기보 보관(최근 30판)
 let games = store.get("games", []);
 function keepGame(P) {
@@ -269,10 +292,10 @@ function finish(score, why) {
   recs.push({ t: G.t, level: G.level, score, rated }); store.set("recs", recs); keepGame(); saveG(); rating();
 }
 
-function play(uci, anim = true) {
+function play(uci, dropped) {
   chess.move(uciObj(uci)); G.moves.push(uci); fens.push(chess.fen());
   view = fens.length - 1; sel = null; hintMv = null;
-  endCheck(); saveG(); draw(anim); coachSay();
+  endCheck(); saveG(); draw([{ before: fens[view - 1], uci, skip: dropped }]); coachSay();
 }
 async function aiTurn() {
   if (!G || G.over || chess.turn() === G.color) return;
@@ -280,7 +303,7 @@ async function aiTurn() {
   const t0 = performance.now();
   try {
     const u = await aiMove(G.level, chess.fen(), fens.slice(-8, -1));
-    await sleep(Math.max(0, (coach ? 1500 : 550) - (performance.now() - t0)));
+    await sleep(Math.max(0, (coach ? 1500 : 800) - (performance.now() - t0)));
     if (my !== token) return;
     busy = 0; play(u);
   } catch (e) { if (my === token) fail(e); }
@@ -288,7 +311,7 @@ async function aiTurn() {
 function human(from, to) {
   const ms = chess.moves({ square: from, verbose: true }).filter((m) => m.to === to);
   if (!ms.length) return false;
-  if (!ms[0].promotion) { play(from + to, !dragged); aiTurn(); return true; }
+  if (!ms[0].promotion) { play(from + to, dragged); aiTurn(); return true; }
   const d = document.createElement("div"); d.id = "promo";
   d.innerHTML = `<div role="dialog" aria-label="승격할 말 고르기">${["q", "n", "r", "b"].map((t) => `<button data-p="${t}" aria-label="${NAME[t]}">${img({ color: G.color, type: t })}</button>`).join("")}</div>`;
   d.onpointerdown = (e) => e.stopPropagation(); d.onpointerup = (e) => e.stopPropagation();
@@ -299,7 +322,6 @@ function human(from, to) {
 }
 
 /* ---------- 입력: 누르기와 끌기 ---------- */
-let down = null, ghost = null, dragged = false;
 const at = (e) => document.elementsFromPoint(e.clientX, e.clientY).find((x) => x.classList?.contains("sq"))?.dataset.s;
 function tap(s) { // 한 번 눌렀을 때
   if (!myTurn() || !s) return;
@@ -325,7 +347,12 @@ addEventListener("pointermove", (e) => {
 addEventListener("pointerup", (e) => {
   if (!down || e.pointerId !== down.id) return;
   const d = down, s = at(e); down = null;
-  if (ghost) { ghost.remove(); ghost = null; dragged = true; if (!s || s === d.s || !human(d.s, s)) draw(); dragged = false; }
+  if (ghost) {
+    const q = ghost.getBoundingClientRect(), w = board.clientWidth / 8, start = { x: q.x + (q.width - w) / 2, y: q.y + (q.height - w) / 2 };
+    ghost.remove(); ghost = null; dragged = true;
+    if (!s || s === d.s || !human(d.s, s)) { if (motion) fly(d.p, d.s, d.s, null, start); draw(); }
+    dragged = false;
+  }
   else if (s === d.s) { if (d.own) { if (d.was === s) { sel = null; draw(); } else if (d.was) { sel = s; draw(); } } else tap(s); }
 });
 addEventListener("pointercancel", () => { ghost?.remove(); ghost = down = null; draw(); });
@@ -334,15 +361,25 @@ board.addEventListener("click", (e) => { if (e.detail === 0) tap(e.target.closes
 /* ---------- 버튼 ---------- */
 function start() {
   const c = document.querySelector("[name=col]:checked").value;
-  R = null; G = { moves: [], color: c === "r" ? (Math.random() < 0.5 ? "w" : "b") : c, level, assisted: false, over: null };
+  held = null; R = null; G = { moves: [], color: c === "r" ? (Math.random() < 0.5 ? "w" : "b") : c, level, assisted: false, over: null };
   flip = false; sel = hintMv = null; token++; busy = 0; $("err").hidden = true; replay(); saveG(); rating(); draw(); coachSay(); aiTurn(); scrollTo(0, 0);
 }
 $("start").onclick = $("again").onclick = start;
-$("change").onclick = () => { R = null; G = null; token++; busy = 0; sel = null; flip = false; saveG(); replay(); rating(); draw(); };
+function home() { // 설정 화면으로. 두던 대국은 남겨 둠
+  if (G && !G.over) held = G.moves.length ? G : null;
+  R = null; G = null; token++; coachTok++; busy = 0; sel = hintMv = null; flip = false; saveG(); replay(); rating(); draw(); $("sheet").close(); scrollTo(0, 0);
+}
+$("change").onclick = $("new").onclick = home;
+$("resume").onclick = () => {
+  G = held; held = null; flip = false; token++; busy = 0;
+  try { replay(); } catch { G = null; replay(); }
+  saveG(); rating(); draw(); coachSay(); aiTurn(); scrollTo(0, 0);
+};
 $("undo").onclick = () => {
   token++; busy = 0; $("err").hidden = true;
-  G.moves.pop(); if (G.moves.length % 2 !== (G.color === "w" ? 0 : 1)) G.moves.pop();
-  G.assisted = true; sel = hintMv = null; replay(); saveG(); draw(); coachSay(); aiTurn();
+  const back = [], pop = () => back.push({ before: fens[G.moves.length - 1], uci: G.moves.pop(), back: true });
+  pop(); if (G.moves.length % 2 !== (G.color === "w" ? 0 : 1)) pop();
+  G.assisted = true; sel = hintMv = null; replay(); saveG(); draw(back); coachSay(); aiTurn();
 };
 $("hint").onclick = async () => {
   const my = ++token; busy = my; G.assisted = true; saveG(); $("hint").lastElementChild.textContent = "계산 중"; panels();
@@ -351,7 +388,7 @@ $("hint").onclick = async () => {
   if (my === token) busy = 0;
   $("hint").lastElementChild.textContent = "힌트"; draw();
 };
-$("flip").onclick = () => { flip = !flip; draw(); $("sheet").close(); };
+$("flip").onclick = () => { clearFly(); flip = !flip; draw(); $("sheet").close(); };
 $("opt").onclick = () => $("sheet").showModal();
 for (const d of document.querySelectorAll("dialog")) d.onclick = (e) => { if (e.target === d || e.target.dataset.close !== undefined) d.close(); };
 let armed = 0;
@@ -359,13 +396,16 @@ $("resign").onclick = () => {
   if (Date.now() - armed > 3000) { armed = Date.now(); $("resign").lastElementChild.textContent = "정말요?"; setTimeout(() => ($("resign").lastElementChild.textContent = "기권"), 3000); return; }
   armed = 0; $("resign").lastElementChild.textContent = "기권"; token++; busy = 0; finish(0, "기권"); draw();
 };
-const go = (i) => { if (R) { R.line = null; R.tab = "mv"; } view = Math.max(0, Math.min(fens.length - 1, i)); sel = null; draw(); };
+const go = (i) => { clearFly(); if (R) { R.line = null; R.tab = "mv"; } view = Math.max(0, Math.min(fens.length - 1, i)); sel = null; draw(); };
 $("pv").onclick = () => step(-1); $("nx").onclick = () => step(1);
 function step(d) {
   const L = R?.line;
-  if (L) { L.k = Math.max(0, Math.min(L.pv.length, L.k + d)); return draw(d > 0); }
+  if (L) {
+    const k = Math.max(0, Math.min(L.pv.length, L.k + d)); if (k === L.k) return;
+    const i = d > 0 ? L.k : k; L.k = k; return draw([{ before: L.fens[i], uci: L.pv[i], back: d < 0 }]);
+  }
   const to = view + d; if (to < 0 || to >= fens.length) return;
-  view = to; sel = null; draw(d > 0);
+  const i = d > 0 ? view : to; view = to; sel = null; draw([{ before: fens[i], uci: G.moves[i], back: d < 0 }]);
 }
 $("moves").onclick = (e) => { const i = e.target.closest("button")?.dataset.i; if (i) go(+i); };
 addEventListener("keydown", (e) => { if (!G || e.target.matches?.("input")) return; if (e.key === "ArrowLeft") step(-1); if (e.key === "ArrowRight") step(1); });
@@ -479,7 +519,7 @@ function lineBox(cls, title, sub, why, fen, pv, name) {
   const b = el("section", "lb " + cls), h = el("h3", "", title); if (sub) h.append(el("span", "", sub)); b.append(h);
   if (why.length) b.append(el("p", "", why.join(" ")));
   const L = sanLine(fen, pv, 8), r = el("div", "ln"), t = el("span", "", L.san.slice(0, 5).join("  ") + (L.san.length > 5 ? " …" : "")), v = el("button", "", "판에서 보기");
-  v.onclick = () => { R.line = { ...L, k: 1, name }; draw(true); scrollTo(0, 0); };
+  v.onclick = () => { R.line = { ...L, k: 1, name }; draw([{ before: L.fens[0], uci: L.pv[0] }]); scrollTo(0, 0); };
   r.append(t, v); b.append(r); return b;
 }
 function drawReview() {
@@ -583,17 +623,6 @@ async function coachJudge(i, my) {
   const prev = known ?? (i ? { kind: inBook ? "book" : "", loss: 0, me: { san: "" } } : undefined), j = judge(fens, G.moves, P, i, prev, bk, G.color);
   coachJ[i] = { key, j }; return j;
 }
-// 다음 수를 생각할 때 볼 점. 정답 수는 알려 주지 않습니다.
-function coachAdvice(threatened, n) {
-  const c = chess, me = G.color, home = me === "w" ? "1" : "8";
-  if (c.inCheck()) return "킹을 피하거나, 사이를 막거나, 공격한 기물을 잡아 보세요.";
-  const risk = [...loose(c.fen(), me).values()].filter((x) => x.g >= 2 && !threatened.some((y) => y.sq === x.sq)).sort((a, b) => b.g - a.g)[0];
-  if (risk) return `참, ${josa(pieceAt(risk), "이/가")} 공격받고 있어요.`;
-  if (threatened.length || n > 24 || n % 4 > 1) return "";
-  const idle = ["b", "c", "f", "g"].filter((f) => { const p = c.get(f + home); return p?.color === me && p.type === ("bg".includes(f) ? "n" : "b"); }).length, r = c.getCastlingRights(me);
-  if (idle > 1 && n > 5) return `첫 줄에 나이트와 비숍이 ${idle}개 남아 있어요. 하나씩 꺼내 볼까요?`;
-  return (r.k || r.q) && idle < 2 && n > 7 ? "슬슬 캐슬링도 생각해 보세요." : "";
-}
 const lastPrev = (i) => (i && new Chess(fens[i - 1]).get(G.moves[i - 1].slice(2, 4)) ? G.moves[i - 1].slice(2, 4) : "");
 async function coachSay() {
   const my = ++coachTok; if (!coach || !G || R) return;
@@ -603,20 +632,21 @@ async function coachSay() {
   const render = (failed) => {
     if (my !== coachTok) return;
     const box = $("coachT"), talk = []; detail.length = 0;
-    if (!n) talk.push(G.color === "w" ? "안녕하세요! 먼저 두세요. 가운데 폰이나 나이트로 시작하면 무난해요." : "안녕하세요! 제가 먼저 둘게요.");
+    if (!n) talk.push(G.color === "w" ? "안녕! 네가 먼저야. 편하게 둬." : "안녕! 내가 먼저 둘게.");
     if (mine !== undefined) {
       const j = cached(mine), old = cached(mine - 1);
       if (j) {
-        talk.push(sayMine(j, mine >> 1, j.name && j.name !== old?.name && j.name !== coachJ[mine - 2]?.j.name ? j.name : ""));
-        const t = [...j.d.text], b = j.d.better; if (j.bad && b) t.push(`더 좋은 수는 ${b.san}(${b.ko})였습니다. ${b.why.join(" ")}`);
-        detail.push([j.kind, `내 ${j.me.san} · ${KIND[j.kind][0]}`, t.join(" ")]);
-      } else if (failed) talk.push("지금은 엔진을 쓸 수 없어서 이 수를 평가하지 못했어요.");
+        const say = sayMine(j, mine >> 1, j.name && j.name !== old?.name && j.name !== coachJ[mine - 2]?.j.name ? j.name : "");
+        talk.push([say, saySituation(j, fens[mine + 1], (mine >> 1) + 1, cached(mine - 2)?.wAfter ?? null)].filter(Boolean).join(" "));
+        // 진행 중에는 상대의 구체적인 다음 수를 알려 주지 않습니다.
+        const t = j.d.text.map((x) => (G.over ? x : x.replace(/좋은 응수\([^)]*\)/, "좋은 응수").replace(/ 첫 수는 .*?입니다\./, ""))), b = j.d.better;
+        if (j.bad && b) t.push(`더 좋은 수는 ${b.san}(${b.ko})였습니다. ${b.why.join(" ")}`);
+        detail.push([j.kind, `내 ${j.me.san} · ${KIND[j.kind][0]}`, t.join(" ")], [null, "지금 형세", situationDetail(j, fens[mine + 1])]);
+      } else if (failed) talk.push("지금은 엔진을 못 써서 이 수를 평가하지 못했어.");
       else if (aiI < 0) talk.push(null);
     }
     if (aiI >= 0) {
-      const f = features(fens[aiI], G.moves[aiI], lastPrev(aiI)), j = cached(aiI), adv = G.over ? "" : coachAdvice(f.threats, n);
-      talk.push([sayAI(f, aiI >> 1), !G.over && j?.bad ? "그런데 이 수엔 빈틈이 있어요. 찾아보세요!" : adv].filter(Boolean).join(" "));
-      const t = pros(f, voice(f.side, G.color)); detail.push([null, `AI ${f.m.san}`, (t.length ? t.join(" ") : "당장의 위협은 없는, 다음을 준비하는 수입니다.") + (adv ? " " + adv : "")]);
+      talk.push(sayAI(features(fens[aiI], G.moves[aiI], lastPrev(aiI)), aiI >> 1));
     }
     if (!G.over && n && chess.turn() !== G.color && talk.at(-1) !== null) talk.push(null);
     box.replaceChildren(...talk.slice(-2).map((t) => { const p = el("p", t ? "" : "dots", t ?? ""); if (!t) { p.id = "typing"; p.textContent = "···"; p.setAttribute("aria-label", "생각 중"); } return p; }));
@@ -624,20 +654,21 @@ async function coachSay() {
     $("coachX").onclick = () => { const d = $("detT"); d.replaceChildren(); for (const [k, h, t] of detail) { const r = el("div", "h"); if (k) r.append(badgeEl(k)); r.append(el("b", "", h)); d.append(r, el("p", "", t)); } $("det").showModal(); };
   };
   // 형세 막대
-  const bar = (p) => {
-    if (my !== coachTok) return; const wt = fens[n].split(" ")[1] === "w", l = p.lines?.[0], over = chess.isCheckmate();
+  const bar = (p, at) => {
+    if (my !== coachTok) return; const wt = fens[at].split(" ")[1] === "w", l = p.lines?.[0], over = new Chess(fens[at]).isCheckmate();
     const w = l ? (wt ? winOf(l) : 1 - winOf(l)) : over ? (wt ? 0 : 1) : 0.5, t = l ? (l.mate != null ? `M${Math.abs(l.mate)}` : ((v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1))((l.cp * (wt ? 1 : -1)) / 100)) : over ? (wt ? "0-1" : "1-0") : "½";
     const e = $("cev"); e.firstElementChild.style.width = 100 * w + "%"; e.lastElementChild.textContent = t; e.className = w >= 0.5 ? "" : "blk"; e.setAttribute("aria-label", `백의 기대 승률 ${Math.round(w * 100)}%`);
   };
   render();
   try {
-    if (mine !== undefined) { await coachJudge(mine, my); if (my !== coachTok) return; render(); draw(); }
-    if (aiI >= 0) { await coachJudge(aiI, my); if (my !== coachTok) return; render(); draw(); }
-    bar(await lookAt(fens[n]));
+    if (mine !== undefined) { if (mine) await coachJudge(mine - 1, my); await coachJudge(mine, my); if (my !== coachTok) return; render(); draw(); }
+    bar(await lookAt(fens[(mine ?? -1) + 1]), (mine ?? -1) + 1); if (my !== coachTok) return;
+    if (!G.over) await lookAt(fens[n]);
   } catch { render(true); }
 }
 function setCoach(on) { coach = on; store.set("coach", on); $("coachOn").checked = $("coachOn2").checked = on; draw(); coachSay(); if (G) scrollTo(0, 0); }
 $("coachOn").checked = $("coachOn2").checked = coach;
+$("motionOn").checked = motion; $("motionOn").onchange = (e) => { motion = e.target.checked; store.set("motion", motion); };
 $("coachOn").onchange = $("coachOn2").onchange = (e) => setCoach(e.target.checked);
 
 /* ---------- 기물 모양 ---------- */

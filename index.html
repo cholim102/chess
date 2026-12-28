@@ -35,6 +35,7 @@ header,.bar{display:flex;justify-content:space-between;align-items:center;gap:12
 .sq i{position:absolute;font:500 10px/1 system-ui;color:#3d3d3d;pointer-events:none}.sq .f{right:3px;bottom:3px}.sq .r{left:3px;top:3px}
 #arrows{position:absolute;inset:0;pointer-events:none;z-index:2;opacity:.8}#arrows svg{position:absolute;inset:0;width:100%;height:100%}#arrows path{stroke-linecap:round}
 #ev{height:6px;background:#2b2b2b}#ev i{display:block;height:100%;background:#fff;transition:width .2s}
+.fly{position:absolute;z-index:4;pointer-events:none;will-change:transform}.fly img{position:absolute;inset:3%;width:94%;height:94%;filter:drop-shadow(0 3px 4px #0005)}
 #ghost{position:fixed;z-index:9;pointer-events:none;transform:translate(-50%,-62%) scale(1.25)}
 #promo{position:absolute;inset:0;z-index:5;display:grid;place-content:center;background:#0009}#promo div{display:flex;background:#dedede;border-radius:10px;padding:6px}#promo button{width:68px;height:68px;padding:4px;background:none}#promo img,#ghost img{width:100%;height:100%}
 /* 상대 고르기 */
@@ -43,6 +44,7 @@ header,.bar{display:flex;justify-content:space-between;align-items:center;gap:12
 input[type=range]{width:100%;height:44px;accent-color:var(--main);margin:0}
 .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;border:0;padding:3px;margin:0 0 12px;background:var(--fill);border-radius:10px}.seg label{position:relative}.seg input{position:absolute;opacity:0;inset:0}.seg label>span{display:grid;place-content:center;text-align:center;min-height:42px;border-radius:8px;color:var(--soft)}
 .seg input:checked+span{background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 1px 2px #0002}.seg input:focus-visible+span{outline:2px solid var(--ink)}
+#resume{margin-top:8px;min-height:48px}
 /* 대국 */
 .mv{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:8px;margin-bottom:8px}.mv>button{padding:0;background:none}
 #moves{display:flex;gap:2px;overflow-x:auto;align-items:center;min-height:44px;font-variant-numeric:tabular-nums;scrollbar-width:none}#moves span{flex:none;color:var(--soft);font-size:14px;margin-left:6px}#moves button{flex:none;background:none;padding:4px 6px;font-size:15px;min-height:40px}#moves .on{background:var(--fill);font-weight:600}#moves em{width:18px;height:18px;font-size:10px;margin-right:4px}
@@ -54,8 +56,8 @@ input[type=range]{width:100%;height:44px;accent-color:var(--main);margin:0}
 .sw input{appearance:none;-webkit-appearance:none;flex:none;width:50px;height:30px;border-radius:15px;background:var(--dark);position:relative;margin:0;cursor:pointer;transition:background .15s}.sw input::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .15s}.sw input:checked{background:var(--main)}.sw input:checked::after{transform:translateX(20px);background:var(--mainink)}
 .play header{display:none}#opInfo{flex:1;text-align:right}.ch .left>.bar,.play:not(.over) #more,body:not(.play) .left>.bar{display:none}
 #cev{position:relative;height:24px;margin:10px 16px 8px;background:#4a4a4a;border-radius:4px;overflow:hidden}#cev i{display:block;height:100%;width:50%;background:#f2f2f2;transition:width .3s}#cev span{position:absolute;inset:0 8px;font-size:13px;font-weight:600;line-height:24px;color:#1c1c1c;font-variant-numeric:tabular-nums}#cev.blk span{text-align:right;color:#fff}
-#ctalk{display:grid;grid-template-columns:62px minmax(0,1fr);gap:12px;align-items:end;height:166px;padding:0 16px 8px 12px}#cface{text-align:center}#cface svg{display:block;width:56px;height:56px;margin:auto}#coachX{min-height:32px;padding:2px 4px;font-size:13px;background:none;color:var(--soft)}
-#coachT{display:flex;flex-direction:column;justify-content:flex-end;gap:7px;height:158px}#coachT p{position:relative;margin:0;padding:8px 13px;background:var(--card);border:1px solid var(--line);border-radius:12px;font-size:15px;line-height:1.42;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;flex:none;max-height:82px}#coachT .dots{align-self:start;color:var(--soft)}
+#ctalk{display:grid;grid-template-columns:62px minmax(0,1fr);gap:12px;align-items:end;height:176px;padding:0 16px 8px 12px}#cface{text-align:center}#cface svg{display:block;width:56px;height:56px;margin:auto}#coachX{min-height:32px;padding:2px 4px;font-size:13px;background:none;color:var(--soft)}
+#coachT{display:flex;flex-direction:column;justify-content:flex-end;gap:7px;height:168px}#coachT p{position:relative;margin:0;padding:8px 13px;background:var(--card);border:1px solid var(--line);border-radius:12px;font-size:15px;line-height:1.42;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;flex:none;max-height:125px}#coachT .dots{align-self:start;color:var(--soft)}
 .tools button{background:none;display:grid;justify-items:center;gap:2px;font-size:13px;color:var(--soft)}.tools svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.800;stroke-linecap:round;stroke-linejoin:round}
 dialog{width:min(100%,520px);max-width:none;margin:auto auto 0;border:0;border-radius:16px 16px 0 0;padding:18px 16px max(16px,env(safe-area-inset-bottom));background:var(--card);color:var(--ink);max-height:80vh;overflow-y:auto}dialog::backdrop{background:#0007}dialog button{margin-top:8px}
 #detT .h{display:flex;align-items:center;gap:8px;margin-bottom:4px}#detT .h em{width:24px;height:24px}#detT p{margin-bottom:16px}
@@ -104,15 +106,16 @@ summary{cursor:pointer;min-height:50px;display:flex;align-items:center;justify-c
 <div class="num"><output id="lvOut" for="lv">1200</output><span id="lvWhat" class="sm"></span></div>
 <div class="lv"><button id="lvDn" aria-label="상대 점수 낮추기">−</button><input id="lv" type="range" aria-label="상대 점수"><button id="lvUp" aria-label="상대 점수 높이기">+</button></div>
 <fieldset class="seg" aria-label="내 색"><label><input type="radio" name="col" value="w" checked><span>백</span></label><label><input type="radio" name="col" value="r"><span>무작위</span></label><label><input type="radio" name="col" value="b"><span>흑</span></label></fieldset>
-<label class="sw"><span>코치와 두기<small>한 수마다 판 위에서 설명합니다</small></span><input type="checkbox" role="switch" id="coachOn"></label>
-<button id="start" class="go wide">대국 시작</button>
+<label class="sw"><span>코치와 두기<small>내 수와 형세를 설명합니다</small></span><input type="checkbox" role="switch" id="coachOn"></label>
+<button id="start" class="go wide">새 대국 시작</button>
+<button id="resume" class="wide" hidden>두던 대국 이어서 두기</button>
 </section>
 <section id="game" hidden>
 <article id="revCard" hidden></article>
 <div id="err" role="alert" hidden></div>
 <div id="res" hidden><b id="resT"></b><span id="resD"></span><div class="row"><button id="review" class="go">경기 리뷰</button><button id="again">다시 두기</button><button id="change">상대 바꾸기</button><button id="copy">기보 복사</button></div></div>
 <div class="mv"><button id="pv" aria-label="이전 수 보기">‹</button><div id="moves"></div><button id="nx" aria-label="다음 수 보기">›</button></div>
-<div class="tools" id="tools"><button id="opt"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h.01M4 12h.01M4 18h.01M9 6h11M9 12h11M9 18h11"/></svg><span>옵션</span></button><button id="resign"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h13l-3 4.500 3 4.500H5"/></svg><span>기권</span></button><button id="hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.500 10.900V15h7v-1.100A6 6 0 0 0 12 3z"/></svg><span>힌트</span></button><button id="undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h9a7 7 0 0 1 7 7v3"/></svg><span>무르기</span></button></div>
+<div class="tools" id="tools"><button id="opt" aria-label="옵션: 새 대국, 코치, 판 뒤집기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h.01M4 12h.01M4 18h.01M9 6h11M9 12h11M9 18h11"/></svg><span>옵션</span></button><button id="resign"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h13l-3 4.500 3 4.500H5"/></svg><span>기권</span></button><button id="hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.500 10.900V15h7v-1.100A6 6 0 0 0 12 3z"/></svg><span>힌트</span></button><button id="undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h9a7 7 0 0 1 7 7v3"/></svg><span>무르기</span></button></div>
 </section>
 <div id="more">
 <details><summary>대국 기록과 내 점수</summary><div>
@@ -124,7 +127,7 @@ summary{cursor:pointer;min-height:50px;display:flex;align-items:center;justify-c
 <details><summary>정보</summary><div><p class="sm" id="how"></p><p class="sm">Maia-3 5M (토론토대 CSSLab, 변환·실행 코드 maia3-js, MIT) · Stockfish 19 (stockfish.js, GPL-3.0) · ONNX Runtime Web (MIT) · chess.js (BSD-2) · 기물 그림: papercut(Nikolay Anzarov, CC BY 4.0), rhosgfx(CC0), cburnett(Colin M.L. Burnett, GPLv2+) · 오프닝 이름: lichess chess-openings(CC0) · 정확도와 기대 승률 계산식: Lichess 공개 자료. 자세한 내용과 소스 주소는 LICENSES.txt에 있습니다.</p></div></details>
 </div>
 </div></div>
-<dialog id="sheet" aria-label="옵션"><label class="sw"><span>코치와 두기<small>한 수마다 판 위에서 설명합니다</small></span><input type="checkbox" role="switch" id="coachOn2"></label><button id="flip" class="wide">판 뒤집기</button><button class="wide" data-close>닫기</button></dialog>
+<dialog id="sheet" aria-label="옵션"><label class="sw"><span>코치와 두기<small>내 수와 형세를 설명합니다</small></span><input type="checkbox" role="switch" id="coachOn2"></label><label class="sw"><span>말 움직임<small>말이 미끄러지듯 움직입니다</small></span><input type="checkbox" role="switch" id="motionOn"></label><button id="new" class="wide">설정으로 (상대·색 바꾸기)</button><button id="flip" class="wide">판 뒤집기</button><button class="wide" data-close>닫기</button></dialog>
 <dialog id="det" aria-label="자세한 설명"><div id="detT"></div><button class="wide" data-close>닫기</button></dialog>
 <nav id="rnav"><button id="rPrev">이전</button><button id="rNext" class="go">다음</button><button id="rKey">다음 실수</button></nav>
 <script type="module" src="app.js"></script>

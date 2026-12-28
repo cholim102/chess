@@ -156,70 +156,96 @@ export function cons(f, V) {
 }
 
 /* ---------- 코치의 말투 ---------- */
-// 코치(AI)가 직접 말하는 짧은 문장. n은 말투를 바꿔 주는 번호(수 번호)
+// 친구처럼 반말로 말합니다. 너 = 사용자, 나 = 코치(AI).
+// 코치 자신의 수는 의도나 빈틈을 알려 주지 않고, 사용자의 수와 형세만 자세히 말합니다.
 const pick = (n, ...a) => a[n % a.length];
 const nm = (x) => PN[x.type];
+const minors = (c, side) => { const h = side === "w" ? "1" : "8"; return ["b", "g", "c", "f"].filter((f, i) => { const p = c.get(f + h); return !(p?.color === side && p.type === (i < 2 ? "n" : "b")); }).length; };
+const matDiff = (c, side) => { let v = 0; for (const r of c.board()) for (const p of r) if (p) v += p.color === side ? VAL[p.type] : -VAL[p.type]; return v; };
+
 export function sayMine(j, n, newName) {
-  const { F: f, code: c, better: b, sac, RF } = j.d, me = PN[f.m.piece], cap = PN[f.m.captured];
-  if (f.mate) return "체크메이트! 멋지게 끝냈어요. 제가 졌네요.";
+  const { F: f, code: c, better: b, sac } = j.d, me = PN[f.m.piece], cap = PN[f.m.captured];
+  if (f.mate) return "체크메이트! 와, 내가 졌다. 진짜 잘 뒀어.";
   if (j.bad) {
-    const lead = { inaccuracy: pick(n, "조금 아쉬워요.", "나쁘진 않지만 정확하진 않아요."), mistake: pick(n, "음, 실수예요.", "이 수는 좋지 않아요."), miss: "아, 기회를 놓쳤어요.", blunder: pick(n, "앗, 큰 실수예요!", "이런, 위험한 수예요!") }[j.kind];
-    const why = !c ? (RF?.gain === 1 && RF.m.captured === "p" ? `제가 ${RF.m.to} 폰을 공짜로 잡을 수 있어요.` : `제게 좋은 응수(${j.d.reply?.san ?? ""})가 생겼어요.`) : {
-      mate: () => `이제 제가 ${c.n}수 안에 체크메이트할 수 있어요.`, missmate: () => `${c.n}수 안에 끝내는 체크메이트가 있었어요.`,
-      hang: () => (c.moved ? `${c.sq}로 간 ${josa(nm(c), "을/를")} 제가 잡을 수 있어요.` : `${c.sq} ${josa(nm(c), "이/가")} 제대로 지켜지지 않게 됐어요.`),
-      ignore: () => `공격받던 ${c.sq} ${josa(nm(c), "을/를")} 그대로 뒀어요.`,
-      fork: () => `제가 ${josa(PN[c.by], "으로/로")} ${josa(at(c.a), "과/와")} ${josa(at(c.b), "을/를")} 한꺼번에 노릴 수 있어요.`,
-      loss: () => (c.later ? `몇 수 뒤에 ${josa(at(c.later), "을/를")} 잃게 돼요.` : `이대로면 기물 ${c.n}점을 잃게 돼요.`),
-      gain: () => (c.type ? `제 ${josa(PN[c.type], "을/를")} 잡을 수 있었거든요.` : "기물을 더 벌 수 있는 자리였어요."),
-      king: () => (f.lostCastle ? "킹이 움직여서 이제 캐슬링을 못 해요." : "킹 앞 폰을 밀어서 킹이 조금 허전해졌어요."),
-      dev: () => (f.earlyQueen ? "퀸이 너무 일찍 나오면 쫓겨 다니기 쉬워요." : "기물이 뒤로 물러나 시간을 잃었어요."),
-      pawn: () => "같은 줄에 폰이 겹쳐서 약해졌어요.",
+    const lead = { inaccuracy: pick(n, "음, 살짝 아쉬워.", "나쁘진 않은데 딱 맞는 수는 아니야."), mistake: pick(n, "어, 그건 실수야.", "이 수는 별로였어."), miss: "아, 좋은 기회였는데 놓쳤어.", blunder: pick(n, "앗, 그건 큰 실수야!", "어어, 그거 위험한 수야!") }[j.kind];
+    const why = !c ? pick(n, "자리가 조금 나빠졌어.", "내가 두기 편해졌거든.") : {
+      mate: () => "킹 주변이 아주 위험해졌어.", missmate: () => `${c.n}수 만에 끝내는 체크메이트가 있었거든.`,
+      hang: () => (c.moved ? `${c.sq}에 간 ${josa(nm(c), "이/가")} 그냥 잡힐 수 있는 자리야.` : `${josa(me, "을/를")} 옮기면서 ${c.sq} ${josa(nm(c), "을/를")} 지켜 주는 게 없어졌어.`),
+      ignore: () => `${c.sq} ${josa(nm(c), "이/가")} 공격받고 있었는데 그대로 뒀어.`,
+      fork: () => "네 기물 둘이 한꺼번에 걸릴 수 있는 모양이 됐어.",
+      loss: () => `이대로 가면 기물 ${c.n}점쯤 손해 볼 수 있어.`,
+      gain: () => (c.type ? `내 ${josa(PN[c.type], "을/를")} 잡을 수 있었거든.` : "기물을 더 벌 수 있는 자리였어."),
+      king: () => (f.lostCastle ? "킹이 움직여서 이제 캐슬링을 못 해." : "킹 앞 폰을 밀어서 킹 주변이 좀 허전해졌어."),
+      dev: () => (f.earlyQueen ? "나이트보다 퀸이 먼저 나오면 쫓겨 다니기 쉬워." : "기물이 뒤로 물러나서 시간을 잃었어."),
+      pawn: () => "같은 줄에 폰이 겹쳐서 약해졌어.",
     }[c.k]?.() ?? "";
-    return `${lead} ${why}${b ? ` ${b.san}(${b.ko.replace(/,.*$/, "")}) 쪽이 더 좋았어요.` : ""}`;
+    return `${lead} ${why}${b ? ` ${b.san}(${b.ko.replace(/,.*$/, "")}) 쪽이 더 좋았어.` : ""}`;
   }
   const out = [];
-  if (j.kind === "brilliant") out.push(`와, ${josa(at(sac), "을/를")} 내주다니 대단한 수예요!`);
-  else if (j.kind === "great") out.push(pick(n, "이걸 찾았네요! 여기서 꼭 필요한 수였어요.", "훌륭해요. 이 수가 아니면 많이 달라졌을 거예요."));
-  else if (newName) out.push(`${newName}, 이론에 있는 진행이에요.`);
-  if (f.castle) out.push("킹을 안전하게 옮겼네요. 좋은 습관이에요.");
-  else if (f.recapture) out.push(pick(n, "바로 되잡았네요. 정확해요.", "잡힌 만큼 바로 되찾았어요."));
-  else if (f.gain >= 2) out.push(pick(n, `제 ${josa(cap, "을/를")} 가져갔네요. 잘 봤어요!`, `아, 제 ${josa(cap, "이/가")} 비어 있었네요.`));
-  else if (f.gain === 1 && f.m.captured === "p") out.push("폰 하나를 챙겼네요.");
-  else if (f.m.captured) out.push(f.m.captured === f.m.piece ? `${cap}끼리 바꾸는군요.` : `제 ${josa(cap, "을/를")} 잡았네요.`);
-  if (f.fork) out.push(`포크예요! 제 ${josa(PN[f.fork[0].type], "과/와")} ${josa(PN[f.fork[1].type], "을/를")} 한꺼번에 노렸어요.`);
-  else if (f.line?.kind === "pin") out.push(`제 ${josa(at(f.line.a), "을/를")} 핀으로 묶었네요. 함부로 못 움직이겠어요.`);
-  else if (f.threats[0]) out.push(f.develop ? `기물을 꺼내면서 제 ${josa(at(f.threats[0]), "을/를")} 노렸네요. 좋아요.` : `제 ${josa(at(f.threats[0]), "을/를")} 노리는군요.`);
-  else if (f.fled) out.push(`공격받던 ${josa(nm(f.fled), "을/를")} 안전하게 옮겼어요.`);
-  else if (f.saved[0]) out.push(`${josa(at(f.saved[0]), "을/를")} 잘 지켰어요.`);
-  else if (f.develop) out.push(pick(n, `${josa(me, "을/를")} 꺼냈네요. 순조로워요.`, `${me} 전개, 좋아요.`));
-  else if (f.center) out.push(pick(n, "중앙을 바로 차지했어요. 좋은 출발이에요.", "가운데 공간을 잡았네요."));
-  else if (f.opens) out.push("비숍이 나갈 길을 열었네요.");
-  else if (f.file) out.push("룩이 활동하기 좋은 줄로 갔어요.");
-  else if (f.passed) out.push("통과한 폰이 전진하네요. 막기 까다로워요.");
-  else if (f.check) out.push("체크네요!");
-  if (!out.length) out.push({ best: pick(n, "저라도 이렇게 뒀을 거예요.", "지금 자리에서 가장 좋은 수예요."), excellent: pick(n, "아주 좋아요. 최선과 거의 같아요.", "탄탄한 수예요."), good: "무난한 수예요.", forced: "둘 수 있는 수가 이것뿐이었죠.", book: "이론에 있는 수예요." }[j.kind] ?? "좋아요.");
-  if (j.kind === "good" && b) out.push(`${b.san}도 생각해 볼 만했어요.`);
-  return out.slice(0, 2).join(" ");
+  if (j.kind === "brilliant") out.push(`와, ${josa(at(sac), "을/를")} 내주다니! 대단한 수야.`);
+  else if (j.kind === "great") out.push(pick(n, "오, 이걸 찾았네! 여기서 꼭 필요한 수였어.", "잘 봤다! 이 수 아니었으면 많이 달라졌을 거야."));
+  else if (newName) out.push(`${newName}네. 이론에 있는 진행이야.`);
+  if (f.castle) out.push("킹을 안전하게 옮겼네. 좋은 습관이야.");
+  else if (f.recapture) out.push(pick(n, "바로 되잡았네. 정확해.", "잡힌 만큼 바로 되찾았어."));
+  else if (f.gain >= 2) out.push(pick(n, `내 ${josa(cap, "을/를")} 가져갔네. 잘 봤어!`, `아, 내 ${josa(cap, "이/가")} 비어 있었구나.`));
+  else if (f.gain === 1 && f.m.captured === "p") out.push("폰 하나 챙겼네.");
+  else if (f.m.captured) out.push(f.m.captured === f.m.piece ? `${cap}끼리 바꿨네.` : `내 ${josa(cap, "을/를")} 잡았네.`);
+  if (f.fork) out.push(`포크다! 내 ${josa(PN[f.fork[0].type], "과/와")} ${josa(PN[f.fork[1].type], "을/를")} 한꺼번에 노렸어.`);
+  else if (f.line?.kind === "pin") out.push(`내 ${josa(at(f.line.a), "을/를")} 핀으로 묶었네. 함부로 못 움직이겠다.`);
+  else if (f.threats[0]) out.push(f.develop ? `기물을 꺼내면서 내 ${josa(at(f.threats[0]), "을/를")} 노렸네. 일석이조야.` : `내 ${josa(at(f.threats[0]), "을/를")} 노리는 수구나.`);
+  else if (f.fled) out.push(`공격받던 ${josa(nm(f.fled), "을/를")} 안전하게 옮겼어.`);
+  else if (f.saved[0]) out.push(`${josa(at(f.saved[0]), "을/를")} 잘 지켰어.`);
+  else if (f.develop) out.push(pick(n, `${josa(me, "을/를")} 꺼냈네. 순조로워.`, `${me} 전개, 좋아.`));
+  else if (f.center) out.push(pick(n, "가운데를 바로 차지했네. 기물이 나갈 길도 넓어졌어.", "중앙 공간을 잡았네. 좋아."));
+  else if (f.opens) out.push("비숍이 나갈 길을 열었네.");
+  else if (f.file) out.push(`룩이 활동하기 좋은 ${f.m.to[0]}파일로 갔네.`);
+  else if (f.passed) out.push("통과한 폰이 전진하네. 막기 까다로운데.");
+  else if (f.check) out.push("체크네!");
+  if (!out.length) out.push({ best: pick(n, "나라도 이렇게 뒀을 거야.", "지금 자리에서 가장 좋은 수야."), excellent: pick(n, "아주 좋아. 최선이랑 거의 같아.", "탄탄한 수야."), good: "무난한 수야.", forced: "둘 수 있는 수가 이것뿐이었지.", book: "이론에 있는 수야." }[j.kind] ?? "좋아.");
+  if (j.kind === "good" && b) out.push(`${b.san}도 생각해 볼 만했어.`);
+  return out.slice(0, 3).join(" ");
 }
+
+/** 내 수를 둔 뒤의 형세. fen은 그 국면, n은 내 몇 번째 수인지 */
+export function saySituation(j, fen, n, prevW) {
+  if (j.d.F.mate) return "";
+  const me = j.side, c = new Chess(fen), w = j.wAfter, d = matDiff(c, me), quiet = !j.d.F.m.captured && !j.bad, out = [];
+  const rank = (x) => (x >= 0.9 ? 3 : x >= 0.7 ? 2 : x >= 0.57 ? 1 : x > 0.43 ? 0 : x > 0.3 ? -1 : x > 0.1 ? -2 : -3), lean = rank(w);
+  const same = prevW != null && rank(prevW) === lean && !j.bad && n % 3 !== 0; // 형세가 그대로면 가끔만 말함
+  const st = { 3: "지금은 네가 거의 이긴 판이야.", 2: "지금은 네가 꽤 유리해.", 1: "지금은 네가 조금 유리해.", 0: pick(n, "아직은 팽팽해.", "형세는 비슷비슷해."), "-1": "지금은 내가 조금 유리해.", "-2": "지금은 내가 꽤 유리해.", "-3": "지금은 내가 거의 이긴 판이야." }[lean];
+  if (same);
+  else if (quiet && d === 0 && Math.abs(lean) >= 2) out.push(lean > 0 ? "기물 수는 같은데 자리는 네가 훨씬 좋아." : "기물 수는 같은데 자리는 내가 훨씬 좋아.");
+  else if (quiet && d > 0 && lean <= 0) out.push(`기물은 네가 ${d}점 앞서는데 ${lean < 0 ? "자리는 내가 더 좋아." : "형세는 팽팽해."}`);
+  else if (quiet && d < 0 && lean >= 0) out.push(`기물은 내가 ${-d}점 앞서는데 ${lean > 0 ? "자리는 네가 더 좋아." : "형세는 팽팽해."}`);
+  else { out.push(st); if (quiet && d) out.push(`기물은 ${d > 0 ? "네가" : "내가"} ${Math.abs(d)}점 앞서 있어.`); }
+  if (n >= 4 && n <= 12 && n % 2 === 0 && Math.abs(lean) < 3) { // 초반에는 내 전개 상황도 이야기
+    const a = minors(c, me), b = minors(c, other(me)), r = c.getCastlingRights(me);
+    if (a < b - 1) out.push("기물 꺼내는 건 네가 좀 늦었어.");
+    else if (a <= 2) out.push(`나이트랑 비숍이 아직 ${4 - a}개 남아 있어.`);
+    else if (r.k || r.q) out.push("이제 캐슬링도 슬슬 생각해 봐.");
+  }
+  return out.join(" ");
+}
+
+/** 자세히 창에 보여 줄 형세 설명 */
+export function situationDetail(j, fen) {
+  const me = j.side, c = new Chess(fen), d = matDiff(c, me), o = other(me), n = +fen.split(" ")[5], t = [`내 기대 승률은 약 ${Math.round(j.wAfter * 100)}%로, ${j.state || "경기가 끝난 상태"}입니다.`];
+  t.push(d ? `기물은 ${d > 0 ? "내가" : "상대가"} ${Math.abs(d)}점 앞서 있습니다.` : "기물 점수는 같습니다.");
+  if (n <= 15) {
+    const k = (s) => { const q = c.findPiece({ type: "k", color: s })[0], r = c.getCastlingRights(s); return "gc".includes(q[0]) && q[1] === (s === "w" ? "1" : "8") ? "킹을 옆으로 옮겼고" : r.k || r.q ? "킹이 아직 가운데에 있고" : "캐슬링할 수 없고"; };
+    t.push(`나는 ${k(me)} 나이트·비숍을 ${minors(c, me)}개 꺼냈습니다. 상대는 ${k(o)} ${minors(c, o)}개 꺼냈습니다.`);
+  }
+  return t.join(" ");
+}
+
+/** 코치가 둔 뒤의 짧은 한마디. 판에서 바로 보이는 것만 말하고 의도는 숨깁니다. */
 export function sayAI(f, n) {
-  const cap = PN[f.m.captured], me = PN[f.m.piece], out = [];
-  if (f.mate) return "체크메이트예요. 수고했어요! 리뷰에서 같이 돌아봐요.";
-  if (f.castle) out.push("저는 캐슬링으로 킹부터 안전하게 둘게요.");
-  else if (f.recapture) out.push(pick(n, "바로 되잡을게요.", "저도 되찾아야죠."));
-  else if (f.gain >= 2) out.push(`지켜지지 않은 ${josa(cap, "을/를")} 가져갈게요.`);
-  else if (f.gain === 1 && f.m.captured === "p") out.push("폰 하나 잡을게요.");
-  else if (f.m.captured) out.push(f.m.captured === f.m.piece ? `${cap}끼리 바꿔요.` : `${josa(cap, "을/를")} 잡을게요.`);
-  if (f.fork) out.push(`포크예요. ${josa(at(f.fork[0]), "과/와")} ${josa(at(f.fork[1]), "을/를")} 동시에 노려요.`);
-  else if (f.line?.kind === "pin") out.push(`${josa(at(f.line.a), "을/를")} 핀으로 묶었어요.`);
-  else if (f.threats[0]) out.push(`다음엔 ${josa(at(f.threats[0]), "을/를")} 잡으려고 해요. 조심하세요.`);
-  else if (f.fled) out.push(`공격받은 ${josa(nm(f.fled), "을/를")} 옮길게요.`);
-  else if (f.saved[0]) out.push(`제 ${josa(at(f.saved[0]), "을/를")} 지킬게요.`);
-  else if (f.develop && !f.m.captured) out.push(pick(n, `저도 ${josa(me, "을/를")} 꺼낼게요.`, `${josa(me, "이/가")} 나갈 차례네요.`));
-  else if (f.center && !f.m.captured) out.push(pick(n, "저도 중앙을 차지할게요.", "가운데를 그냥 내줄 순 없죠."));
-  else if (f.opens) out.push("비숍이 나갈 길을 만들게요.");
-  else if (f.file) out.push(`룩을 ${f.m.to[0]}파일로 옮길게요.`);
-  else if (f.passed) out.push("제 통과한 폰을 밀게요.");
-  if (f.check && !f.fork) out.unshift("체크예요!");
-  if (!out.length) out.push(pick(n, "천천히 준비할게요.", "자리를 조금 다듬을게요.", "저는 이렇게 둘게요."));
-  return out.slice(0, 2).join(" ");
+  const cap = PN[f.m.captured];
+  if (f.mate) return "체크메이트! 재밌었어. 리뷰에서 같이 돌아보자.";
+  if (f.check) return pick(n, "체크!", "자, 체크야.");
+  if (f.castle) return "난 캐슬링할게.";
+  if (f.m.promotion) return `${PN[f.m.promotion]} 승격!`;
+  if (f.recapture) return pick(n, "나도 되잡을게.", "그럼 나도 가져가야지.");
+  if (f.m.captured) return f.m.captured === f.m.piece ? pick(n, "하나씩 바꾸자.", `${cap}끼리 바꿔 볼까?`) : pick(n, `이 ${josa(cap, "은/는")} 내가 가져갈게.`, `${cap} 하나 잡았다!`);
+  return pick(n * 7 + f.m.to.charCodeAt(0) + +f.m.to[1], "음… 난 여기.", "내 차례네. 이렇게 둘게.", "이건 어때?", "흠, 그럼 난 이쪽.", "좋아, 계속 가 보자.", "잠깐 고민했어. 여기로!", "자, 네 차례야.", "이번엔 이쪽으로 가 볼게.", "오, 재밌어지는데?", "난 이렇게 가 볼래.", "어디 보자… 여기!");
 }
