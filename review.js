@@ -2,10 +2,10 @@
 import { Chess } from "./chess.js";
 import { PN, VAL, see, features, pros, cons, voice, josa, at } from "./explain.js";
 
-export const KIND = { // 이름, 기호, 색(중요한 수만 색을 씀)
-  brilliant: ["탁월한 수", "!!", "#2b7a8a"], great: ["아주 좋은 수", "!", "#2b7a8a"], best: ["최선의 수", "★", "#6b6b6b"],
-  excellent: ["훌륭한 수", "✓", "#6b6b6b"], good: ["좋은 수", "○", "#6b6b6b"], book: ["정석", "≡", "#6b6b6b"], forced: ["유일한 수", "→", "#6b6b6b"],
-  inaccuracy: ["부정확한 수", "?!", "#a88430"], mistake: ["실수", "?", "#bd6a2e"], miss: ["놓친 기회", "✕", "#bd6a2e"], blunder: ["큰 실수", "??", "#b8433a"],
+export const KIND = { // 이름, 기호, 색
+  brilliant: ["탁월한 수", "!!", "#1a9c97"], great: ["아주 좋은 수", "!", "#3f7fc0"], best: ["최선의 수", "★", "#4f9a58"],
+  excellent: ["훌륭한 수", "✓", "#6fa364"], good: ["좋은 수", "○", "#84a27e"], book: ["정석", "≡", "#a07f5c"], forced: ["유일한 수", "→", "#7d8894"],
+  inaccuracy: ["부정확한 수", "?!", "#d09a2c"], mistake: ["실수", "?", "#de7b3a"], miss: ["놓친 기회", "✕", "#d8627a"], blunder: ["큰 실수", "??", "#d0503f"],
 };
 export const BAD = ["inaccuracy", "mistake", "miss", "blunder"];
 const obj = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });

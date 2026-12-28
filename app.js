@@ -1,7 +1,7 @@
 import { Chess } from "./chess.js";
 import { LEVELS, HOW } from "./levels.js";
 import { PIECES } from "./pieces.js";
-import { features, sayMine, sayAI, saySituation, situationDetail } from "./explain.js";
+import { features, sayMine, sayAI, saySituation, situationDetail, setTone, T } from "./explain.js";
 import { KIND, BAD, judge, accuracy, winOf, explainStep, report, bookKey, grade as gradeWord } from "./review.js";
 
 const $ = (id) => document.getElementById(id);
@@ -140,7 +140,8 @@ async function aiMove(level, fen, prior) {
 
 /* ---------- 대국 상태 ---------- */
 const chess = new Chess();
-let motion = store.get("motion", true), flies = [];
+let motion = store.get("motion", true), flies = [], shownT = null, lastSan = null, gameId = 0;
+const waiting4 = [];
 let G = store.get("game", null); // {moves, color, level, assisted, over}
 let fens = [chess.fen()], view = 0, sel = null, flip = false, busy = 0, hintMv = null, token = 0;
 let level = store.get("level", 1200), recs = store.get("recs", []), mine = store.get("mine", null);
@@ -148,7 +149,7 @@ if (!LEVELS.some((l) => l.r === level)) level = LEVELS.reduce((a, b) => (Math.ab
 
 const uciObj = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
 function replay() {
-  clearFly();
+  clearFly(); shownT = null; if (G) G.id = ++gameId;
   chess.reset(); fens = [chess.fen()];
   for (const u of G?.moves ?? []) { chess.move(uciObj(u)); fens.push(chess.fen()); }
   view = fens.length - 1;
@@ -163,7 +164,23 @@ const NAME = { p: "폰", n: "나이트", b: "비숍", r: "룩", q: "퀸", k: "�
 const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const live = () => view === fens.length - 1;
 const myTurn = () => G && !R && !G.over && live() && chess.turn() === G.color;
-const img = (p) => `<img src="${PIECES[skin][p.color + p.type]}" alt="" draggable="false">`;
+// 기물 SVG에는 그림자 효과가 있어 그릴 때마다 무겁습니다. 한 번만 비트맵으로 바꿔 두고 씁니다.
+const sprites = {};
+async function rasterize(k) {
+  if (sprites[k]) return;
+  try {
+    const size = Math.min(192, Math.ceil((Math.min(innerWidth, 620) / 8) * Math.min(devicePixelRatio || 1, 3) * 1.1)), set = {};
+    await Promise.all(Object.entries(PIECES[k]).map(async ([id, src]) => {
+      const im = new Image(); im.src = src; await im.decode();
+      const c = document.createElement("canvas"); c.width = c.height = size; c.getContext("2d").drawImage(im, 0, 0, size, size);
+      const blob = await new Promise((r) => c.toBlob(r)); set[id] = URL.createObjectURL(blob);
+      const warm = new Image(); warm.src = set[id]; await warm.decode();
+    }));
+    sprites[k] = set; draw();
+  } catch {} // 실패하면 원래 SVG를 그대로 씀
+}
+const src = (p) => (sprites[skin] ?? PIECES[skin])[p.color + p.type];
+const img = (p) => `<img src="${src(p)}" alt="" draggable="false">`;
 
 const board = $("board"), cells = [];
 let down = null, ghost = null, dragged = false;
@@ -172,14 +189,16 @@ const arrows = document.createElement("div"); arrows.id = "arrows"; board.append
 
 /* 말이 판 위를 미끄러져 움직이는 효과. 도착할 때까지 도착 칸에는 원래 있던 말(잡히는 말)을 보여 줍니다. */
 const cellOf = (s) => cells.find((c) => c.dataset.s === s);
-function clearFly() { for (const f of flies) f.el.remove(); flies = []; }
+function clearFly() { for (const f of flies) f.el.remove(); flies = []; for (const r of waiting4.splice(0)) r(); }
+const tick = () => new Promise((r) => setTimeout(r, 0)); // 화면이 먼저 반응하도록 잠깐 양보
+const settled = () => (flies.length ? new Promise((r) => waiting4.push(r)) : Promise.resolve()); // 말이 멈춘 뒤에 무거운 일을 하기 위함
 function fly(piece, from, to, cap, start) { // start: 끌던 손가락 위치에서 시작할 때의 좌표
   const el = document.createElement("div"), f = { to, cap, el }, w = board.clientWidth / 8, B = board.getBoundingClientRect(), b = cellOf(to).getBoundingClientRect(), a = start ?? cellOf(from).getBoundingClientRect();
   const x = b.x - B.x, y = b.y - B.y, dx = a.x - b.x, dy = a.y - b.y, d = Math.hypot(dx, dy) / w;
   el.className = "fly"; el.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${w}px`; el.innerHTML = img(piece); board.append(el); flies.push(f);
   const ms = start ? 200 : Math.min(560, 270 + d * 50);
   el.animate([{ transform: `translate(${dx}px,${dy}px) scale(1)` }, { transform: `translate(${dx * 0.5}px,${dy * 0.5}px) scale(1.14)`, offset: 0.5 }, { transform: "none" }], { duration: ms, easing: "cubic-bezier(.4,0,.3,1)" });
-  setTimeout(() => { if (!flies.includes(f)) return; flies = flies.filter((q) => q !== f); el.remove(); draw(); }, ms);
+  setTimeout(() => { if (!flies.includes(f)) return; flies = flies.filter((q) => q !== f); paintBoard(); el.remove(); if (!flies.length) for (const r of waiting4.splice(0)) r(); }, ms);
 }
 // 수 하나를 움직임으로 보여 줌. back이면 거꾸로 되돌림. skip이면 끌어서 이미 옮긴 말은 빼고 룩만
 function slide(before, u, back, skip) {
@@ -190,10 +209,11 @@ function slide(before, u, back, skip) {
 }
 // anim: {before, uci, back, skip}의 목록
 function draw(anim) {
-  if (anim?.length) { clearFly(); paint(); for (const x of anim) slide(x.before, x.uci, x.back, x.skip); }
+  if (anim?.length) { clearFly(); paintBoard(); for (const x of anim) slide(x.before, x.uci, x.back, x.skip); }
   paint();
 }
-function paint() {
+function paint() { paintBoard(); panels(); }
+function paintBoard() {
   document.body.classList.toggle("play", !!G && !R); document.body.classList.toggle("over", !!G?.over);
   document.body.classList.toggle("rv", !!R); document.body.classList.toggle("rep", R?.tab === "rep");
   const line = R?.line, pos = line ? new Chess(line.fens[line.k]) : live() ? chess : new Chess(fens[view]);
@@ -202,7 +222,8 @@ function paint() {
   const j = line || !view ? null : R ? R.J[view - 1] : coach && coachJ[view - 1]?.key === fens[view] && (view % 2 === 1) === (G.color === "w") ? coachJ[view - 1].j : null;
   const badge = j ? { s: last.to, html: `<em style="background:${KIND[j.kind][2]}">${KIND[j.kind][1]}</em>` } : null;
   if (j && R) board.style.setProperty("--mark", KIND[j.kind][2]); else board.style.removeProperty("--mark");
-arrows.innerHTML = !j || !R ? "" : (j.d.better ? arrow(j.bestUci, rev, "#3d7a4c") : "") + (j.bad && R.P[view]?.lines ? arrow(R.P[view].lines[0].pv[0], rev, "#b8433a") : "");
+const arr = !j || !R ? "" : (j.d.better ? arrow(j.bestUci, rev, "#2f9468") : "") + (j.bad && R.P[view]?.lines ? arrow(R.P[view].lines[0].pv[0], rev, "#d0503f") : "");
+  if (arrows.memo !== arr) arrows.innerHTML = arrows.memo = arr;
   const legal = sel ? chess.moves({ square: sel, verbose: true }) : [];
   const chk = pos.inCheck() ? pos.turn() : null;
   let bal = 0;
@@ -210,12 +231,16 @@ arrows.innerHTML = !j || !R ? "" : (j.d.better ? arrow(j.bestUci, rev, "#3d7a4c"
     const f = rev ? 7 - (i % 8) : i % 8, r = rev ? (i >> 3) + 1 : 8 - (i >> 3);
     const s = "abcdefgh"[f] + r, p = pos.get(s), t = legal.find((m) => m.to === s);
     if (p) bal += p.color === "w" ? VAL[p.type] : -VAL[p.type];
-    c.dataset.s = s;
-    c.className = "sq" + ((f + r) % 2 ? " d" : "") + (last && (last.from === s || last.to === s) ? " last" : "") + (sel === s ? " sel" : "") +
+    const cls = "sq" + ((f + r) % 2 ? " d" : "") + (last && (last.from === s || last.to === s) ? " last" : "") + (sel === s ? " sel" : "") +
       (hintMv && (hintMv.from === s || hintMv.to === s) ? " hint" : "") + (t ? " to" + (p || t.isEnPassant?.() ? " cap" : "") : "") + (p?.type === "k" && p.color === chk ? " chk" : "") + (ghost && down?.s === s ? " drag" : "");
     const fl = flies.find((x) => x.to === s);
-    c.innerHTML = (fl ? (fl.cap ? img(fl.cap) : "") : p ? img(p) : "") + (badge?.s === s && !fl ? badge.html : "") + (i % 8 === 0 ? `<i class="r">${r}</i>` : "") + (i > 55 ? `<i class="f">${"abcdefgh"[f]}</i>` : "");
-    c.setAttribute("aria-label", s + (p ? ` ${p.color === "w" ? "흰" : "검은"} ${NAME[p.type]}` : " 빈칸") + (t ? ", 이동 가능" : ""));
+    const html = (fl ? (fl.cap ? img(fl.cap) : "") : p ? img(p) : "") + (badge?.s === s && !fl ? badge.html : "") + (i % 8 === 0 ? `<i class="r">${r}</i>` : "") + (i > 55 ? `<i class="f">${"abcdefgh"[f]}</i>` : "");
+    const o = c.memo ?? (c.memo = {});
+    if (o.s !== s) { o.s = s; c.dataset.s = s; }
+    if (o.cls !== cls) { o.cls = cls; c.className = cls; }
+    if (o.html !== html) { o.html = html; c.innerHTML = html; }
+    const label = s + (p ? ` ${p.color === "w" ? "흰" : "검은"} ${NAME[p.type]}` : " 빈칸") + (t ? ", 이동 가능" : "");
+    if (o.label !== label) { o.label = label; c.setAttribute("aria-label", label); }
   });
   const me = G?.color === "b" ? -bal : bal;
   $("myInfo").textContent = me > 0 ? `기물 +${me}` : "";
@@ -223,7 +248,6 @@ arrows.innerHTML = !j || !R ? "" : (j.d.better ? arrow(j.bestUci, rev, "#3d7a4c"
   $("opName").textContent = `AI ${G ? G.level : level}`;
   $("opInfo").textContent = R ? "" : think ? waiting() : me < 0 ? `기물 +${-me}` : "";
   $("turn").textContent = !G ? "상대를 고르세요" : G.over && live() ? "대국 종료" : !live() ? "지난 수를 보는 중" : chess.turn() === G.color ? (chk ? "체크입니다. 내 차례" : "내 차례") : "상대 차례";
-  panels();
 }
 function arrow(u, rev, col) { // 초록: 더 좋은 수, 빨강: 상대의 응수
   const xy = (s) => { const f = s.charCodeAt(0) - 97, r = +s[1] - 1; return rev ? [7.5 - f, r + 0.5] : [f + 0.5, 7.5 - r]; };
@@ -239,7 +263,7 @@ function waiting() {
 }
 setInterval(() => { if (busy && G && !G.over) { $("opInfo").textContent = waiting(); const t = $("typing"); if (t && waiting() !== "생각 중") t.textContent = waiting(); } }, 400);
 
-let shownMoves = "";
+let shownMoves = "", shownR = false;
 function panels() {
   $("setup").hidden = !!G; $("game").hidden = !G;
   $("resume").hidden = !held; if (held) $("resume").textContent = `두던 대국 이어서 두기 · AI ${held.level}`;
@@ -253,7 +277,13 @@ function panels() {
   if (R) drawReview();
   const key = G.moves.join() + view + (R ? "r" + R.J.length + !!R.deep : "");
   if (key !== shownMoves) {
-    shownMoves = key;
+    const box = $("moves"), old = box.querySelectorAll("button"), grow = !R && !shownR && live() && old.length && old.length === G.moves.length - 1 && shownT === G.id;
+    shownMoves = key; shownR = !!R; shownT = G.id;
+    if (grow) {
+      const n = old.length; box.querySelector(".on")?.classList.remove("on");
+      if (n % 2 === 0) { const e = document.createElement("span"); e.textContent = `${n / 2 + 1}.`; box.append(e); }
+      const e = document.createElement("button"); e.dataset.i = n + 1; e.className = "on"; e.textContent = lastSan ?? chess.history().at(-1); box.append(e); box.scrollLeft = 1e6; return;
+    }
     const san = chess.history();
     $("moves").innerHTML = san.length ? san.map((m, i) => (i % 2 ? "" : `<span>${i / 2 + 1}.</span>`) + `<button data-i="${i + 1}"${view === i + 1 ? ' class="on"' : ""}>${R?.J[i] && [...BAD, "brilliant", "great"].includes(R.J[i].kind) ? `<em style="background:${KIND[R.J[i].kind][2]}">${KIND[R.J[i].kind][1]}</em>` : ""}${m}</button>`).join("") : "<span>아직 둔 수가 없습니다</span>";
     const on = $("moves").querySelector(".on");
@@ -293,7 +323,7 @@ function finish(score, why) {
 }
 
 function play(uci, dropped) {
-  chess.move(uciObj(uci)); G.moves.push(uci); fens.push(chess.fen());
+  lastSan = chess.move(uciObj(uci)).san; G.moves.push(uci); fens.push(chess.fen());
   view = fens.length - 1; sel = null; hintMv = null;
   endCheck(); saveG(); draw([{ before: fens[view - 1], uci, skip: dropped }]); coachSay();
 }
@@ -302,6 +332,7 @@ async function aiTurn() {
   const my = ++token; busy = my; draw();
   const t0 = performance.now();
   try {
+    await settled(); if (my !== token) return;
     const u = await aiMove(G.level, chess.fen(), fens.slice(-8, -1));
     await sleep(Math.max(0, (coach ? 1500 : 800) - (performance.now() - t0)));
     if (my !== token) return;
@@ -340,7 +371,7 @@ addEventListener("pointermove", (e) => {
   if (!ghost && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 7) {
     ghost = document.createElement("div"); ghost.id = "ghost"; const w = board.clientWidth / 8;
     ghost.innerHTML = img(down.p); ghost.style.width = ghost.style.height = w + "px"; document.body.append(ghost);
-    cells.find((c) => c.dataset.s === down.s).classList.add("drag");
+    paintBoard();
   }
   if (ghost) { ghost.style.left = e.clientX + "px"; ghost.style.top = e.clientY + "px"; }
 });
@@ -363,6 +394,7 @@ function start() {
   const c = document.querySelector("[name=col]:checked").value;
   held = null; R = null; G = { moves: [], color: c === "r" ? (Math.random() < 0.5 ? "w" : "b") : c, level, assisted: false, over: null };
   flip = false; sel = hintMv = null; token++; busy = 0; $("err").hidden = true; replay(); saveG(); rating(); draw(); coachSay(); aiTurn(); scrollTo(0, 0);
+  if (LEVELS.find((x) => x.r === level)?.e === "m") maia3().catch(() => {}); // 첫 수가 늦지 않게 미리 준비
 }
 $("start").onclick = $("again").onclick = start;
 function home() { // 설정 화면으로. 두던 대국은 남겨 둠
@@ -476,6 +508,7 @@ async function openReview(g, deep) {
   const my = (R = { tab: "rep", P: deep ? [] : [...(saved ?? [])], J: [], line: null, deep, err: null, busy: true });
   sel = hintMv = null; view = 0; draw(); scrollTo(0, 0);
   const bk = await loadBook(); if (R !== my) return;
+  let shown = 0;
   const n = G.moves.length, terminal = chess.isGameOver();
   const grade = () => { while (my.J.length < n && my.P[my.J.length + 1]) { const i = my.J.length; my.J.push(judge(fens, G.moves, my.P, i, my.J[i - 1], bk, G.color)); } };
   try {
@@ -498,7 +531,7 @@ async function openReview(g, deep) {
           const lines = await look(k, 5); if (R !== my) return;
           my.P[k] = { lines }; my.J.length = Math.min(my.J.length, Math.max(0, k - 1));
         }
-        grade(); draw();
+        grade(); if (performance.now() - shown > 200) { shown = performance.now(); draw(); }
       }
       keepGame(my.P); rating();
     } else grade();
@@ -608,7 +641,7 @@ const evalCache = new Map(); // 국면별 엔진 계산
 function lookAt(fen) {
   if (!evalCache.has(fen)) {
     if (evalCache.size > 400) evalCache.clear();
-    const p = new Chess(fen).isGameOver() ? Promise.resolve({ end: true }) : stockfish().then((go) => go(fen, 0, "go nodes 100000 movetime 1500", 2)).then((r) => { if (!r.lines.length) throw new Error("평가값 없음"); return { lines: r.lines }; });
+    const p = new Chess(fen).isGameOver() ? Promise.resolve({ end: true }) : stockfish().then((go) => go(fen, 0, "go nodes 70000 movetime 1000", 2)).then((r) => { if (!r.lines.length) throw new Error("평가값 없음"); return { lines: r.lines }; });
     p.catch(() => evalCache.delete(fen)); evalCache.set(fen, p);
   }
   return evalCache.get(fen);
@@ -631,25 +664,25 @@ async function coachSay() {
   const cached = (i) => (i >= 0 && coachJ[i]?.key === fens[i + 1] ? coachJ[i].j : null), detail = [];
   const render = (failed) => {
     if (my !== coachTok) return;
-    const box = $("coachT"), talk = []; detail.length = 0;
-    if (!n) talk.push(G.color === "w" ? "안녕! 네가 먼저야. 편하게 둬." : "안녕! 내가 먼저 둘게.");
+    const box = $("coachT"), talk = []; let mineTalk = null, mineKind = null; detail.length = 0;
+    if (!n) talk.push(G.color === "w" ? T("안녕! 네가 먼저야. 편하게 둬.", "안녕하세요! 먼저 두세요.") : T("안녕! 내가 먼저 둘게.", "안녕하세요! 제가 먼저 둘게요."));
     if (mine !== undefined) {
       const j = cached(mine), old = cached(mine - 1);
       if (j) {
         const say = sayMine(j, mine >> 1, j.name && j.name !== old?.name && j.name !== coachJ[mine - 2]?.j.name ? j.name : "");
-        talk.push([say, saySituation(j, fens[mine + 1], (mine >> 1) + 1, cached(mine - 2)?.wAfter ?? null)].filter(Boolean).join(" "));
+        talk.push([say, saySituation(j, fens[mine + 1], (mine >> 1) + 1, cached(mine - 2)?.wAfter ?? null)].filter(Boolean).join(" ")); mineTalk = talk.at(-1); mineKind = j.kind;
         // 진행 중에는 상대의 구체적인 다음 수를 알려 주지 않습니다.
         const t = j.d.text.map((x) => (G.over ? x : x.replace(/좋은 응수\([^)]*\)/, "좋은 응수").replace(/ 첫 수는 .*?입니다\./, ""))), b = j.d.better;
         if (j.bad && b) t.push(`더 좋은 수는 ${b.san}(${b.ko})였습니다. ${b.why.join(" ")}`);
         detail.push([j.kind, `내 ${j.me.san} · ${KIND[j.kind][0]}`, t.join(" ")], [null, "지금 형세", situationDetail(j, fens[mine + 1])]);
-      } else if (failed) talk.push("지금은 엔진을 못 써서 이 수를 평가하지 못했어.");
+      } else if (failed) talk.push(T("지금은 엔진을 못 써서 이 수를 평가하지 못했어.", "지금은 엔진을 쓸 수 없어서 이 수를 평가하지 못했어요."));
       else if (aiI < 0) talk.push(null);
     }
     if (aiI >= 0) {
       talk.push(sayAI(features(fens[aiI], G.moves[aiI], lastPrev(aiI)), aiI >> 1));
     }
     if (!G.over && n && chess.turn() !== G.color && talk.at(-1) !== null) talk.push(null);
-    box.replaceChildren(...talk.slice(-2).map((t) => { const p = el("p", t ? "" : "dots", t ?? ""); if (!t) { p.id = "typing"; p.textContent = "···"; p.setAttribute("aria-label", "생각 중"); } return p; }));
+    box.replaceChildren(...talk.slice(-2).map((t) => { const p = el("p", t ? "" : "dots", t ?? ""); if (t && t === mineTalk && mineKind) { p.classList.add("k"); p.style.setProperty("--k", KIND[mineKind][2]); } if (!t) { p.id = "typing"; p.textContent = "···"; p.setAttribute("aria-label", "생각 중"); } return p; }));
     $("coachX").hidden = !detail.length;
     $("coachX").onclick = () => { const d = $("detT"); d.replaceChildren(); for (const [k, h, t] of detail) { const r = el("div", "h"); if (k) r.append(badgeEl(k)); r.append(el("b", "", h)); d.append(r, el("p", "", t)); } $("det").showModal(); };
   };
@@ -659,21 +692,33 @@ async function coachSay() {
     const w = l ? (wt ? winOf(l) : 1 - winOf(l)) : over ? (wt ? 0 : 1) : 0.5, t = l ? (l.mate != null ? `M${Math.abs(l.mate)}` : ((v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1))((l.cp * (wt ? 1 : -1)) / 100)) : over ? (wt ? "0-1" : "1-0") : "½";
     const e = $("cev"); e.firstElementChild.style.width = 100 * w + "%"; e.lastElementChild.textContent = t; e.className = w >= 0.5 ? "" : "blk"; e.setAttribute("aria-label", `백의 기대 승률 ${Math.round(w * 100)}%`);
   };
+  await settled(); if (my !== coachTok) return;
   render();
   try {
-    if (mine !== undefined) { if (mine) await coachJudge(mine - 1, my); await coachJudge(mine, my); if (my !== coachTok) return; render(); draw(); }
+    if (mine !== undefined) { await Promise.all([lookAt(fens[mine]), lookAt(fens[mine + 1])]); await settled(); if (my !== coachTok) return; if (mine) { await coachJudge(mine - 1, my); await tick(); } const mj = await coachJudge(mine, my); if (my !== coachTok) return; paintBoard(); await tick(); mj.d; await tick(); if (my !== coachTok) return; render(); }
     bar(await lookAt(fens[(mine ?? -1) + 1]), (mine ?? -1) + 1); if (my !== coachTok) return;
     if (!G.over) await lookAt(fens[n]);
   } catch { render(true); }
 }
-function setCoach(on) { coach = on; store.set("coach", on); $("coachOn").checked = $("coachOn2").checked = on; draw(); coachSay(); if (G) scrollTo(0, 0); }
+function setCoach(on) { coach = on; store.set("coach", on); $("coachOn").checked = $("coachOn2").checked = on; showTone(); draw(); coachSay(); if (G) scrollTo(0, 0); }
 $("coachOn").checked = $("coachOn2").checked = coach;
+let tone = store.get("tone", "friend"); setTone(tone);
+const tonePick = document.querySelectorAll(".tone");
+tonePick.forEach((box, i) => {
+  box.innerHTML = [["friend", "친구 말투"], ["polite", "존댓말"]].map(([k, n]) => `<label><input type="radio" name="tone${i}" value="${k}"${k === tone ? " checked" : ""}><span>${n}</span></label>`).join("");
+  box.onchange = (e) => { tone = e.target.value; store.set("tone", tone); setTone(tone); document.querySelectorAll(`.tone [value=${tone}]`).forEach((x) => (x.checked = true)); coachSay(); };
+});
+const showTone = () => tonePick.forEach((x) => (x.hidden = !coach)); showTone();
 $("motionOn").checked = motion; $("motionOn").onchange = (e) => { motion = e.target.checked; store.set("motion", motion); };
 $("coachOn").onchange = $("coachOn2").onchange = (e) => setCoach(e.target.checked);
 
 /* ---------- 기물 모양 ---------- */
 $("skins").innerHTML = [["soft", "부드러운"], ["warm", "따뜻한"], ["classic", "기존"]].map(([k, n]) => `<label><input type="radio" name="skin" value="${k}"${k === skin ? " checked" : ""}><span><i><img src="${PIECES[k].wn}" alt=""><img src="${PIECES[k].bq}" alt=""></i>${n}</span></label>`).join("");
-$("skins").onchange = (e) => { skin = e.target.value; store.set("skin", skin); draw(); };
+$("skins").onchange = (e) => { skin = e.target.value; store.set("skin", skin); draw(); rasterize(skin); };
+const setBoard = (k) => { document.documentElement.dataset.board = k; };
+let boardCol = store.get("board", "sage"); if (!["sage", "wood", "sky", "gray"].includes(boardCol)) boardCol = "sage"; setBoard(boardCol);
+$("boards").innerHTML = [["sage", "청록"], ["wood", "나무"], ["sky", "하늘"], ["gray", "회색"]].map(([k, n]) => `<label data-board="${k}"><input type="radio" name="board" value="${k}"${k === boardCol ? " checked" : ""}><span><i></i>${n}</span></label>`).join("");
+$("boards").onchange = (e) => { setBoard(e.target.value); store.set("board", e.target.value); };
 if (canOffline && navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener("controllerchange", () => location.reload()); // 새 버전 바로 적용
 
-rating(); draw(); aiTurn(); coachSay(); prepareOffline();
+rating(); draw(); rasterize(skin); prepareOffline();
