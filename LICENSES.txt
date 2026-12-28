@@ -1,0 +1,19 @@
+오프라인 체스에 포함된 프로그램과 자료
+
+Maia-3 5M (maia3_5m.onnx, maia-worker.js)
+  모델: CSSLab, University of Toronto  https://github.com/CSSLab/maia3
+  변환 및 실행 코드: maia3-js 0.2.0, MIT License, Copyright (c) 2026 Cem Unuvar  https://www.npmjs.com/package/maia3-js
+
+Stockfish 19 lite single-threaded (stockfish-19-lite-single.js, .wasm)
+  GNU GPL v3.0  소스: https://github.com/nmrugg/stockfish.js , https://github.com/official-stockfish/Stockfish
+  라이선스 전문: https://www.gnu.org/licenses/gpl-3.0.txt
+
+ONNX Runtime Web (ort-wasm-simd-threaded.wasm, maia-worker.js)
+  MIT License, Copyright (c) Microsoft Corporation  https://github.com/microsoft/onnxruntime
+
+chess.js 1.4.0 (chess.js, maia-worker.js)
+  BSD 2-Clause License, Copyright (c) Jeff Hlywa  https://github.com/jhlywa/chess.js
+
+체스 말 그림 (index.html)
+  Cburnett, Rfc1394 (Wikimedia Commons), shaack 수정(cm-chessboard), CC BY-SA 3.0
+  https://creativecommons.org/licenses/by-sa/3.0/
