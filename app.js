@@ -1,8 +1,8 @@
 import { Chess } from "./chess.js";
 import { LEVELS, HOW } from "./levels.js";
 import { PIECES } from "./pieces.js";
-import { features, sayMine, sayAI, saySituation, situationDetail, setTone, T, josa } from "./explain.js";
-import { BOSSES, bossOf, pickStyled } from "./boss.js";
+import { features, sayMine, sayAI, saySituation, situationDetail, setTone, T, josa, pros } from "./explain.js";
+import { BOSSES, ZONES, perZone, FIRST, bossOf, pickStyled, pickLine } from "./boss.js";
 import { face } from "./bossart.js";
 import { KIND, BAD, judge, accuracy, winOf, explainStep, report, bookKey, grade as gradeWord } from "./review.js";
 
@@ -133,11 +133,14 @@ function sfDepth(elo) {
   const e = (elo - 1320) / 1870;
   return 2 + Math.ceil(Math.min(19, Math.max(0, ((37.2473 * e - 40.8525) * e + 22.2943) * e - 0.311438)));
 }
-async function aiMove(level, fen, prior, style) {
+async function aiMove(level, fen, prior, B, last) {
+  const style = B?.style;
+  if (B?.sf) return (await (await stockfish())(fen, B.sf, `go depth ${sfDepth(B.sf)} nodes 50000`)).move;
+  if (B?.pro) return pickLine(fen, (await (await stockfish())(fen, 0, `go nodes ${B.pro[0]}`, 5)).lines, B.pro[1], style, last);
   const L = LEVELS.find((x) => x.r === level) ?? LEVELS[0];
   if (L.e === "m") {
     const r = await (await maia3())(fen, prior, L.elo, L.t, !!style);
-    return style ? pickStyled(fen, r, L.t, style) : r;
+    return style ? pickStyled(fen, r, L.t, style, last) : r;
   }
   const go = await stockfish();
   return (await (L.elo ? go(fen, L.elo, `go depth ${sfDepth(L.elo)} nodes 50000`) : go(fen, 0, `go movetime ${G?.tc ? Math.round(Math.max(60, Math.min(1500, G.clk[chess.turn()] / 25))) : 1500}`))).move;
@@ -156,7 +159,7 @@ if (!LEVELS.some((l) => l.r === level)) level = LEVELS.reduce((a, b) => (Math.ab
 const uciObj = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
 function replay() {
   clearFly(); shownT = null; if (G) G.id = ++gameId;
-  chess.reset(); fens = [chess.fen()];
+  if (G?.start) chess.load(G.start); else chess.reset(); fens = [chess.fen()];
   for (const u of G?.moves ?? []) { chess.move(uciObj(u)); fens.push(chess.fen()); }
   view = fens.length - 1;
 }
@@ -175,18 +178,26 @@ const myTurn = () => G && !R && !G.over && live() && chess.turn() === G.color;
 // 진행 기록 {id: {s: 얻은 별(1 승리, 2 도움 없이, 4 빠르게), l: 연속 패배 수, n: 도전 수}}
 let prog = store.get("bosses", {}), mode = store.get("mode", "free"), bossWeak = false;
 const star = (B) => prog[B.id]?.s ?? 0, stars = (s) => (s & 1) + ((s >> 1) & 1) + ((s >> 2) & 1);
-const bossOpen = (B) => { const i = BOSSES.indexOf(B); return i === 0 || !!(star(BOSSES[i - 1]) & 1) || !!star(B); };
+const bossOpen = (B) => { const i = BOSSES.indexOf(B); return i === 0 || !!(star(BOSSES[i - 1]) & 1) || !!star(B) || !!prog[B.id]?.o; };
+if (!store.get("bossV2", false)) { // 보스가 늘기 전에 이미 연 보스는 그대로 열어 둠
+  FIRST.forEach((id, i) => { if (i && prog[FIRST[i - 1]]?.s & 1) (prog[id] ??= { s: 0, l: 0, n: 0 }).o = 1; }); store.set("bosses", prog); store.set("bossV2", true);
+}
 const nextUp = () => BOSSES.find((b) => bossOpen(b) && !star(b)) ?? BOSSES[0];
-let bossSel = nextUp().id;
+let bossSel = nextUp().id, bossZone = 0;
+const pick = (id) => { bossSel = id; bossZone = Math.floor(BOSSES.indexOf(bossOf(id)) / perZone); };
+pick(bossSel);
 const SHUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M5.500 11h13v9h-13z"/></svg>';
 const goals = (B) => [[1, "승리"], [2, "힌트·무르기 없이 승리"], [4, `${B.fast}수 안에 승리`]];
 const starHtml = (s) => `<span class="st" role="img" aria-label="별 ${stars(s)}개">${[0, 1, 2].map((i) => `<i${i < stars(s) ? ' class="y"' : ""}>★</i>`).join("")}</span>`;
 function setMode(m) { mode = m; store.set("mode", m); document.querySelectorAll("[name=mode]").forEach((x) => (x.checked = x.value === m)); }
 function bossMenu() {
-  const on = mode === "boss"; $("freeBox").hidden = $("coachBox").hidden = on; $("bossPick").hidden = !on; $("start").disabled = false; $("start").textContent = "새 대국 시작";
+  const on = mode === "boss", pz = mode === "puzzle"; $("freeBox").hidden = $("coachBox").hidden = on || pz; $("bossPick").hidden = !on; $("pzPick").hidden = !pz; $("colBox").hidden = $("times").hidden = pz; $("start").disabled = false; $("start").textContent = "새 대국 시작";
+  $("pzMiss").hidden = true;
+  if (pz) return pzMenu();
   if (!on) return;
-  const list = BOSSES.filter((b) => !b.secret || bossOpen(b)), B = bossOf(bossSel), open = bossOpen(B), P = prog[B.id] ?? {};
-  $("bossAll").textContent = `${BOSSES.filter((b) => !b.secret && star(b) & 1).length}/10 격파 · 별 ${list.reduce((a, b) => a + stars(star(b)), 0)}개`;
+  const all = BOSSES.filter((b) => !b.secret || bossOpen(b)), list = all.filter((b) => Math.floor(BOSSES.indexOf(b) / perZone) === bossZone), B = bossOf(bossSel), open = bossOpen(B), P = prog[B.id] ?? {};
+  $("bossAll").textContent = `${BOSSES.filter((b) => !b.secret && star(b) & 1).length}/${BOSSES.length - 1} 격파 · 별 ${all.reduce((a, b) => a + stars(star(b)), 0)}개`;
+  $("zones").innerHTML = ZONES.map((z, i) => `<label><input type="radio" name="zone" value="${i}"${i === bossZone ? " checked" : ""}><span>${z}</span></label>`).join("");
   $("bossGrid").innerHTML = list.map((b) => { const o = bossOpen(b); return `<button data-b="${b.id}" class="${o ? "" : "no"}" aria-pressed="${b.id === B.id}" aria-label="${o ? `${b.name}, 별 ${stars(star(b))}개` : "아직 만나지 못한 보스"}">${face(b.id, star(b) & 1 ? "ko" : "normal")}<b>${o ? b.name : SHUT}</b>${o ? starHtml(star(b)) : ""}</button>`; }).join("");
   $("bossInfo").innerHTML = open
     ? `<b>${B.name}</b> <span class="sm">${B.title}</span><p class="sm">${B.r ? `실력 약 ${B.r} · ` : ""}${B.habit}</p><ul>${goals(B).map(([k, t]) => `<li class="${(P.s ?? 0) & k ? "y" : ""}">★ ${t}</li>`).join("")}</ul>`
@@ -196,8 +207,9 @@ function bossMenu() {
   $("start").disabled = !open; $("start").textContent = open ? `${B.name}에게 도전` : "아직 잠겨 있습니다";
 }
 $("bossGrid").onclick = (e) => { const b = e.target.closest("[data-b]")?.dataset.b; if (b) { bossSel = b; bossWeak = false; bossMenu(); $("bossGrid").querySelector(`[data-b=${b}]`).focus({ preventScroll: true }); } };
+$("zones").onchange = (e) => { bossZone = +e.target.value; const z = BOSSES.slice(bossZone * perZone, (bossZone + 1) * perZone); bossSel = (z.find((b) => bossOpen(b) && !star(b)) ?? z[0]).id; bossWeak = false; bossMenu(); $("zones").querySelector(":checked").focus({ preventScroll: true }); };
 $("weak").onchange = (e) => { bossWeak = e.target.checked; };
-document.querySelectorAll("[name=mode]").forEach((x) => (x.onchange = () => { setMode(x.value); if (mode === "boss") bossSel = nextUp().id; draw(); }));
+document.querySelectorAll("[name=mode]").forEach((x) => (x.onchange = () => { setMode(x.value); if (mode === "boss") pick(nextUp().id); draw(); }));
 setMode(mode);
 
 // 체력: 남은 기물 점수 + 킹 10. 체크메이트면 0
@@ -251,7 +263,7 @@ function bossResult() {
   const B = bossOf(G.boss); $("resB").hidden = !B; $("change").textContent = B ? "보스 고르기" : "상대 바꾸기"; $("again").textContent = B ? "다시 도전" : "다시 두기";
   const nx = B && G.score === 1 ? bossOf(G.next) ?? BOSSES[BOSSES.indexOf(B) + 1] : null; $("nextB").hidden = !nx; $("review").classList.toggle("go", !nx);
   if (!B) return;
-  if (nx) { $("nextB").textContent = `다음 보스: ${nx.name}`; $("nextB").onclick = () => { bossSel = nx.id; home(); bossSel = nx.id; bossWeak = false; bossMenu(); }; }
+  if (nx) { $("nextB").textContent = `다음 보스: ${nx.name}`; $("nextB").onclick = () => { home(); pick(nx.id); bossWeak = false; bossMenu(); }; }
   const key = G.id + "r"; if ($("resB").memo === key) return; $("resB").memo = key;
   $("resB").innerHTML = goals(B).map(([k, t]) => `<div class="${prog[B.id]?.s & k ? "y" : ""}"><i>★</i>${t}</div>`).join("");
   if (motion) [...$("resB").querySelectorAll("i")].forEach((e, i) => { if (G.fresh & (1 << i)) e.animate([{ transform: "scale(0) rotate(-90deg)" }, { transform: "scale(1.7) rotate(12deg)", offset: 0.6 }, { transform: "none" }], { duration: 480, delay: 350 + i * 260, fill: "backwards", easing: "ease-out" }); });
@@ -309,12 +321,12 @@ function draw(anim) {
 let shownBadge = "";
 function pop(sq, kind) {
   if (!motion) return;
-  const cell = cellOf(sq), em = cell.querySelector("em"), [name, , col] = KIND[kind], w = board.clientWidth / 8, B = board.getBoundingClientRect(), c = cell.getBoundingClientRect(), x = c.x - B.x + w / 2, y = c.y - B.y + w / 2;
-  const bad = ["mistake", "miss", "blunder"].includes(kind), star = ["brilliant", "great"].includes(kind), big = bad || star || kind === "inaccuracy";
+  const cell = cellOf(sq), em = cell.querySelector("em"), [name, , col] = KIND[kind] ?? PZK[kind], w = board.clientWidth / 8, B = board.getBoundingClientRect(), c = cell.getBoundingClientRect(), x = c.x - B.x + w / 2, y = c.y - B.y + w / 2;
+  const bad = ["mistake", "miss", "blunder", "pzno"].includes(kind), star = ["brilliant", "great", "pzok"].includes(kind), big = bad || star || kind === "inaccuracy";
   const add = (cls, css) => { const e = document.createElement("div"); e.className = "fx " + cls; e.style.cssText = css; board.append(e); return e; };
   const run = (e, frames, o) => { const a = e.animate(frames, o); a.onfinish = () => e.remove(); setTimeout(() => e.remove(), (o.duration ?? 0) + (o.delay ?? 0) + 200); };
   em?.animate([{ transform: "scale(0) rotate(-40deg)" }, { transform: `scale(${big ? 1.7 : 1.4}) rotate(10deg)`, offset: 0.45 }, { transform: "scale(.88) rotate(-4deg)", offset: 0.7 }, { transform: "scale(1.08)", offset: 0.86 }, { transform: "none" }], { duration: big ? 560 : 420, easing: "ease-out" });
-  if (kind === "blunder" || kind === "mistake") cell.querySelector("img")?.animate([0, -5, 5, -4, 4, -2, 0].map((d) => ({ transform: `translateX(${d}%) rotate(${d * 0.9}deg)` })), { duration: 420, delay: 120 });
+  if (kind === "blunder" || kind === "mistake" || kind === "pzno") cell.querySelector("img")?.animate([0, -5, 5, -4, 4, -2, 0].map((d) => ({ transform: `translateX(${d}%) rotate(${d * 0.9}deg)` })), { duration: 420, delay: 120 });
   for (let i = 0; i < (big ? 2 : 1); i++) run(add("ring", `left:${x - w / 2}px;top:${y - w / 2}px;width:${w}px;height:${w}px;border-color:${col}`), [{ transform: "scale(.5)", opacity: 0.95 }, { transform: `scale(${big ? 2.1 : 1.5})`, opacity: 0 }], { duration: 620, delay: i * 170, easing: "ease-out", fill: "both" });
   if (star) for (let i = 0; i < 10; i++) { const a = (i / 10) * 6.283, d = w * (1.1 + (i % 3) * 0.25); run(add("spark", `left:${x - 4}px;top:${y - 4}px;background:${i % 2 ? col : "#ffd25e"}`), [{ transform: "none", opacity: 1 }, { transform: `translate(${Math.cos(a) * d}px,${Math.sin(a) * d}px) scale(.3)`, opacity: 0 }], { duration: 760, easing: "cubic-bezier(.1,.7,.3,1)", fill: "both" }); }
   if (!R) { // 리뷰에서는 아래 카드에 이름이 있으므로 대국 중에만
@@ -334,7 +346,8 @@ function paintBoard() {
   const j = line || !view ? null : R ? R.J[view - 1] : coach && coachJ[view - 1]?.key === fens[view] && (view % 2 === 1) === (G.color === "w") ? coachJ[view - 1].j : null;
   let bj = j, bs = j ? last.to : null, bi = view - 1; // 표시할 평가, 칸, 몇 번째 수
   if (!bj && coach && G && !R && live() && view > 1 && coachJ[view - 2]?.key === fens[view - 1]) { const t = G.moves[view - 2].slice(2, 4); if (pos.get(t)?.color === G.color) { bj = coachJ[view - 2].j; bs = t; bi = view - 2; } }
-  const badge = bj ? { s: bs, col: KIND[bj.kind][2], html: `<em style="background:${KIND[bj.kind][2]}">${KIND[bj.kind][1]}</em>` } : null;
+  const pm = G?.pz?.mark; if (pm && pm.n === view) { bj = { kind: pm.k }; bs = pm.s; bi = view; }
+  const kd = bj && (KIND[bj.kind] ?? PZK[bj.kind]), badge = bj ? { s: bs, col: kd[2], html: `<em style="background:${kd[2]}">${kd[1]}</em>` } : null;
   if (j) board.style.setProperty("--mark", KIND[j.kind][2]); else board.style.removeProperty("--mark");
 const arr = !j || !R ? "" : (j.d.better ? arrow(j.bestUci, rev, "#2f9468") : "") + (j.bad && R.P[view]?.lines ? arrow(R.P[view].lines[0].pv[0], rev, "#d0503f") : "");
   if (arrows.memo !== arr) arrows.innerHTML = arrows.memo = arr;
@@ -384,18 +397,20 @@ let shownMoves = "", shownR = false;
 function panels() {
   $("setup").hidden = !!G; $("game").hidden = !G;
   $("resume").hidden = !held; if (held) $("resume").textContent = `두던 대국 이어서 두기 · ${foe(held)}${held.tc ? ` · ${clkText(held.clk[held.color])} 남음` : ""}`;
-  $("bossBox").hidden = !G?.boss || !!R; document.body.classList.toggle("bf", !!G?.boss && !R); document.body.classList.toggle("bm", !G && mode === "boss"); if (!G) bossMenu();
+  $("bossBox").hidden = !G?.boss || !!R; document.body.classList.toggle("bf", !!G?.boss && !R); document.body.classList.toggle("bm", !G && mode !== "free"); document.body.classList.toggle("pz", !!G?.pz); if (!G) bossMenu();
   $("ev").hidden = !R; $("coach").hidden = !coach || !G || !!R; document.body.classList.toggle("ch", coach && !!G && !R);
+  $("pzTop").hidden = $("pzCard").hidden = !G?.pz; document.querySelector(".mv").hidden = !!G?.pz && !G.over;
   if (!G) return;
-  $("res").hidden = !G.over || !!R; $("tools").hidden = !!R || !!G.over; $("revCard").hidden = !R;
-  if (G.over) { $("resT").textContent = G.over.text; $("resD").textContent = G.over.detail; bossResult(); }
+  if (G.pz) pzPanel();
+  $("res").hidden = !G.over || !!R || !!G.pz; $("tools").hidden = !!R || !!G.over || !!G.pz; $("revCard").hidden = !R;
+  if (G.over && !G.pz) { $("resT").textContent = G.over.text; $("resD").textContent = G.over.detail; bossResult(); }
   $("undo").disabled = !!G.over || G.moves.length < (G.color === "w" ? 1 : 2);
   $("hint").disabled = !myTurn() || !!busy; $("resign").disabled = !!G.over;
   $("pv").disabled = view === 0; $("nx").disabled = live();
   if (R) drawReview();
   const key = G.moves.join() + view + (R ? "r" + R.J.length + !!R.deep : "");
   if (key !== shownMoves) {
-    const box = $("moves"), old = box.querySelectorAll("button"), grow = !R && !shownR && live() && old.length && old.length === G.moves.length - 1 && shownT === G.id;
+    const o = G.start?.split(" ")[1] === "b" ? 1 : 0, box = $("moves"), old = box.querySelectorAll("button"), grow = !R && !shownR && live() && old.length && old.length === G.moves.length - 1 && shownT === G.id;
     shownMoves = key; shownR = !!R; shownT = G.id;
     if (grow) {
       const n = old.length; box.querySelector(".on")?.classList.remove("on");
@@ -403,13 +418,13 @@ function panels() {
       const e = document.createElement("button"); e.dataset.i = n + 1; e.className = "on"; e.textContent = lastSan ?? chess.history().at(-1); box.append(e); box.scrollLeft = 1e6; return;
     }
     const san = chess.history();
-    $("moves").innerHTML = san.length ? san.map((m, i) => (i % 2 ? "" : `<span>${i / 2 + 1}.</span>`) + `<button data-i="${i + 1}"${view === i + 1 ? ' class="on"' : ""}>${R?.J[i] && [...BAD, "brilliant", "great"].includes(R.J[i].kind) ? `<em style="background:${KIND[R.J[i].kind][2]}">${KIND[R.J[i].kind][1]}</em>` : ""}${m}</button>`).join("") : "<span>아직 둔 수가 없습니다</span>";
+    $("moves").innerHTML = san.length ? san.map((m, i) => ((i + o) % 2 ? (i || !o ? "" : "<span>1…</span>") : `<span>${(i + o) / 2 + 1}.</span>`) + `<button data-i="${i + 1}"${view === i + 1 ? ' class="on"' : ""}>${R?.J[i] && [...BAD, "brilliant", "great"].includes(R.J[i].kind) ? `<em style="background:${KIND[R.J[i].kind][2]}">${KIND[R.J[i].kind][1]}</em>` : ""}${m}</button>`).join("") : "<span>아직 둔 수가 없습니다</span>";
     const on = $("moves").querySelector(".on");
     $("moves").scrollLeft = on ? on.offsetLeft - $("moves").offsetLeft - $("moves").clientWidth / 2 : 0;
   }
 }
 
-const saveG = () => store.set("game", G && !G.over ? G : held);
+const saveG = () => store.set("game", G && !G.over && !G.pz ? G : held);
 // 리뷰용 기보 보관(최근 30판)
 let games = store.get("games", []);
 function keepGame(P) {
@@ -453,7 +468,7 @@ async function aiTurn() {
   const t0 = performance.now();
   try {
     await settled(); if (my !== token) return;
-    const u = await aiMove(G.level, chess.fen(), fens.slice(-8, -1), bossOf(G.boss)?.style);
+    const u = await aiMove(G.level, chess.fen(), fens.slice(-8, -1), G.weak ? { style: bossOf(G.boss).style } : bossOf(G.boss), G.moves.at(-1));
     if (coach) { const cap = G.tc ? Math.min(4000, G.clk[chess.turn()] / 10) : 4000; await Promise.race([coachShown, sleep(cap)]); await sleep(G.tc ? Math.min(600, cap) : 850); }
     if (my !== token) return;
     await sleep(Math.max(0, (G.tc ? thinkTime() : 800) - (performance.now() - t0)));
@@ -464,12 +479,13 @@ async function aiTurn() {
 function human(from, to) {
   const ms = chess.moves({ square: from, verbose: true }).filter((m) => m.to === to);
   if (!ms.length) return false;
-  if (!ms[0].promotion) { play(from + to, dragged); aiTurn(); return true; }
+  const act = (u, d) => { if (G.pz) pzMove(u, d); else { play(u, d); aiTurn(); } };
+  if (!ms[0].promotion) { act(from + to, dragged); return true; }
   const d = document.createElement("div"); d.id = "promo";
   d.innerHTML = `<div role="dialog" aria-label="승격할 말 고르기">${["q", "n", "r", "b"].map((t) => `<button data-p="${t}" aria-label="${NAME[t]}">${img({ color: G.color, type: t })}</button>`).join("")}</div>`;
   d.onpointerdown = (e) => e.stopPropagation(); d.onpointerup = (e) => e.stopPropagation();
   const born = performance.now(); // 방금 누른 손가락의 클릭이 창을 닫지 않게 함
-  d.onclick = (e) => { e.stopPropagation(); if (performance.now() - born < 350) return; const p = e.target.closest("[data-p]")?.dataset.p; d.remove(); sel = null; if (p) { play(from + to + p); aiTurn(); } else draw(); };
+  d.onclick = (e) => { e.stopPropagation(); if (performance.now() - born < 350) return; const p = e.target.closest("[data-p]")?.dataset.p; d.remove(); sel = null; if (p) act(from + to + p); else draw(); };
   board.append(d); d.querySelector("button").focus();
   return true;
 }
@@ -546,18 +562,18 @@ board.addEventListener("click", (e) => { if (e.detail === 0) tap(e.target.closes
 function start() {
   const c = document.querySelector("[name=col]:checked").value;
   const B = mode === "boss" ? bossOf(bossSel) : null; if (B && !bossOpen(B)) return;
-  held = null; R = null; G = { moves: [], color: c === "r" ? (Math.random() < 0.5 ? "w" : "b") : c, level: B ? (bossWeak ? B.weak : B.base) : level, assisted: false, over: null };
+  held = null; R = null; G = { moves: [], color: c === "r" ? (Math.random() < 0.5 ? "w" : "b") : c, level: B ? (bossWeak ? B.weak : B.base || B.r) : level, assisted: false, over: null };
   if (B) { G.boss = B.id; G.weak = bossWeak; } coach = coachWant && !B;
   if (tc) { G.tc = tc; G.clk = { w: tc * 60000, b: tc * 60000 }; G.ch = []; } clkAt = performance.now();
   flip = false; sel = hintMv = null; token++; busy = 0; $("err").hidden = true; replay(); saveG(); rating(); draw(); coachSay(); bossSay(); aiTurn(); scrollTo(0, 0);
   if (LEVELS.find((x) => x.r === G.level)?.e === "m") maia3().catch(() => {}); // 첫 수가 늦지 않게 미리 준비
 }
-$("start").onclick = start;
+$("start").onclick = () => (mode === "puzzle" ? pzNext() : start());
 $("again").onclick = () => { setMode(G.boss ? "boss" : "free"); if (G.boss) { bossSel = G.boss; bossWeak = !!G.weak; } start(); };
 function home() {
   settleClock(); // 설정 화면으로. 두던 대국은 남겨 둠
-  if (G && !G.over) held = G.moves.length ? G : null;
-  if (G) setMode(G.boss ? "boss" : "free");
+  if (G && !G.over && !G.pz) held = G.moves.length ? G : null;
+  if (G) setMode(G.pz ? "puzzle" : G.boss ? "boss" : "free");
   R = null; G = null; coach = coachWant; token++; coachTok++; busy = 0; sel = hintMv = null; flip = false; saveG(); replay(); rating(); draw(); $("sheet").close(); scrollTo(0, 0);
 }
 $("change").onclick = $("new").onclick = home;
@@ -876,6 +892,105 @@ $("times").innerHTML = [[0, "무제한"], [1, "1분"], [3, "3분"], [5, "5분"],
 $("times").onchange = (e) => { tc = +e.target.value; store.set("tc", tc); };
 $("motionOn").checked = motion; $("motionOn").onchange = (e) => { motion = e.target.checked; store.set("motion", motion); };
 $("coachOn").onchange = $("coachOn2").onchange = (e) => setCoach(e.target.checked);
+
+/* ---------- 퍼즐 ---------- */
+// 문제: Lichess 공개 퍼즐(CC0). 첫 수는 상대가 두고, 그다음부터 내가 최선의 수를 찾습니다.
+const PZK = { pzok: ["정답", "✓", "#4f9a58"], pzno: ["다시", "✕", "#d0503f"] };
+const PZT = { mate: ["체크메이트", "킹이 피할 수 없게 몰아붙이는 문제입니다."], fork: ["포크", "기물 하나로 둘 이상을 동시에 공격합니다."], pin: ["핀", "뒤에 더 중요한 기물이 있어 움직이지 못하게 묶습니다."], skewer: ["스큐어", "앞의 중요한 기물이 비키면 뒤의 기물을 잡습니다."], discoveredAttack: ["디스커버드 어택", "앞의 기물이 비키면서 뒤에 있던 기물의 공격이 열립니다."], doubleCheck: ["더블 체크", "두 기물이 동시에 체크합니다. 킹이 움직이는 수밖에 없습니다."], sacrifice: ["희생", "기물을 일부러 내주고 더 큰 것을 얻습니다."], hangingPiece: ["공짜 기물", "지켜지지 않는 기물을 잡습니다."], trappedPiece: ["갇힌 기물", "달아날 칸이 없는 기물을 노립니다."], defensiveMove: ["방어", "위험을 막아 내는 정확한 수를 찾습니다."], endgame: ["엔드게임", "기물이 적게 남은 후반입니다."] };
+const PZF = [["", "전체"], ["mate", "메이트"], ["fork", "포크"], ["pin skewer", "핀·스큐어"], ["discoveredAttack doubleCheck", "숨은 공격"], ["sacrifice", "희생"], ["defensiveMove", "방어"], ["endgame", "엔드게임"]];
+let pzS = { r: 1000, n: 0, ok: 0, streak: 0, best: 0, seen: [], miss: [], kind: "", diff: 0, ...store.get("puzzle", {}) }, pzAll = null, pzRedo = false;
+const pzSave = () => store.set("puzzle", pzS);
+const pzLoad = () => (pzAll ??= fetch("puzzles.json").then((r) => r.json()).then((l) => l.map((x) => { const [id, fen, mv, r, t] = x.split("|"); return { id, fen, sol: mv.split(" "), r: +r, t: t ? t.split(" ") : [] }; })).catch((e) => { pzAll = null; throw e; }));
+function pzMenu() {
+  $("start").textContent = "퍼즐 풀기"; $("pzR").textContent = pzS.r;
+  $("pzN").textContent = pzS.n ? `${pzS.n}문제 중 ${pzS.ok}문제 정답 · 연속 ${pzS.streak} (최고 ${pzS.best})` : "내 퍼즐 점수. 풀수록 맞춰집니다";
+  $("pzFirst").hidden = pzS.n > 0; $("pzMiss").hidden = !pzS.miss.length; $("pzMiss").textContent = `틀린 문제 다시 풀기 (${pzS.miss.length})`;
+  document.querySelectorAll("[name=pzf]").forEach((x) => (x.checked = +x.value === pzS.r)); document.querySelectorAll("[name=pzk]").forEach((x) => (x.checked = x.value === pzS.kind)); document.querySelectorAll("[name=pzd]").forEach((x) => (x.checked = +x.value === pzS.diff));
+}
+const segs = (name, l) => l.map(([v, t]) => `<label><input type="radio" name="${name}" value="${v}"><span>${t}</span></label>`).join("");
+$("pzFirst").lastElementChild.innerHTML = segs("pzf", [[600, "입문"], [1000, "초급"], [1400, "중급"], [1800, "고급"]]); $("pzKind").innerHTML = segs("pzk", PZF); $("pzDiff").innerHTML = segs("pzd", [[-250, "쉽게"], [0, "내 수준"], [250, "어렵게"]]);
+$("pzFirst").onchange = (e) => { pzS.r = +e.target.value; pzSave(); pzMenu(); };
+$("pzKind").onchange = (e) => { pzS.kind = e.target.value; pzSave(); }; $("pzDiff").onchange = (e) => { pzS.diff = +e.target.value; pzSave(); };
+$("pzMiss").onclick = () => { pzRedo = true; pzNext(true); };
+async function pzNext(redo) {
+  pzRedo = redo === true; let all; const at0 = ++token;
+  try { all = await pzLoad(); } catch { $("pzN").textContent = "퍼즐 파일을 불러오지 못했습니다. 인터넷에 연결한 뒤 다시 열어 주세요."; return; }
+  if (at0 !== token) return;
+  let p;
+  if (pzRedo) { const last = G?.pz?.id, ids = pzS.miss.filter((x) => x !== last); p = all.find((x) => x.id === (ids[0] ?? pzS.miss[0])); if (!p) return home(); }
+  else {
+    const k = pzS.kind.split(" "), can = all.filter((x) => (!pzS.kind || x.t.some((t) => k.includes(t))) && x.id !== G?.pz?.id), seen = new Set(pzS.seen);
+    let pool = can.filter((x) => !seen.has(x.id)); if (!pool.length) { pool = can; const s = new Set(can.map((x) => x.id)); pzS.seen = pzS.seen.filter((x) => !s.has(x)); } // 다 풀었으면 처음부터
+    const want = pzS.r + pzS.diff; pool.sort((a, b) => Math.abs(a.r - want) - Math.abs(b.r - want)); p = pool[Math.floor(Math.random() * Math.min(24, pool.length))];
+  }
+  R = null; coach = false; busy = 0; sel = hintMv = null; flip = false; $("err").hidden = true;
+  G = { moves: [], color: p.fen.split(" ")[1] === "w" ? "b" : "w", start: p.fen, level: 0, assisted: true, over: null, pz: { ...p, rated: !pzRedo, msg: ["", "상대가 두는 중입니다"] } };
+  const my = ++token; replay(); draw(); scrollTo(0, 0);
+  await sleep(750); if (my !== token) return;
+  G.pz.msg = ["", "최선의 수를 찾으세요"]; pzPush(p.sol[0]);
+}
+function pzPush(u, dropped) {
+  lastSan = chess.move(uciObj(u)).san; G.moves.push(u); fens.push(chess.fen()); view = fens.length - 1; sel = hintMv = null;
+  draw([{ before: fens[view - 1], uci: u, skip: dropped }]);
+}
+// 결과를 한 번만 기록. s: 1 정답, 0 오답, null 힌트를 써서 점수는 그대로
+function pzScore(s) {
+  const z = G.pz; if (z.scored) return; z.scored = true;
+  if (s === 1) pzS.miss = pzS.miss.filter((x) => x !== z.id); else if (!pzS.miss.includes(z.id)) pzS.miss = [...pzS.miss, z.id].slice(-200);
+  if (z.rated) {
+    if (!pzS.seen.includes(z.id)) pzS.seen.push(z.id);
+    pzS.n++; if (s === 1) pzS.ok++; pzS.streak = s === 1 ? pzS.streak + 1 : s === 0 ? 0 : pzS.streak; pzS.best = Math.max(pzS.best, pzS.streak);
+    if (s !== null) { const k = pzS.n <= 10 ? 80 : pzS.n <= 30 ? 40 : 20, was = pzS.r; pzS.r = Math.max(300, Math.min(2900, Math.round(was + k * (s - 1 / (1 + 10 ** ((z.r - was) / 400)))))); z.delta = pzS.r - was; }
+  }
+  pzSave();
+}
+async function pzMove(u, dropped) {
+  const z = G.pz, before = chess.fen(), t = new Chess(before), m = t.move(uciObj(u)), ok = u === z.sol[G.moves.length] || t.isCheckmate(), my = ++token;
+  z.mark = { s: u.slice(2, 4), k: ok ? "pzok" : "pzno", n: G.moves.length + 1 };
+  if (ok) {
+    const end = t.isCheckmate() || G.moves.length + 1 >= z.sol.length; z.msg = ["ok", end ? "정답입니다!" : "맞습니다. 계속 이어 가세요"]; pzPush(u, dropped);
+    await settled(); await sleep(end ? 500 : 750); if (my !== token) return;
+    if (end) return pzDone();
+    return pzPush(z.sol[G.moves.length]);
+  }
+  pzScore(0); z.msg = ["no", `${m.san}: 최선이 아닙니다`]; pzPush(u, dropped);
+  await settled(); await sleep(800); if (my !== token) return;
+  const after = fens.at(-1); chess.undo(); G.moves.pop(); fens.pop(); view = fens.length - 1; z.mark = null; draw([{ before, uci: u, back: true }]);
+  z.msg = ["no", `${m.san}: 최선이 아닙니다. 다시 찾아보세요`]; panels();
+  try { // 왜 안 되는지: 상대의 응수를 엔진으로 확인
+    const r = await lookAt(after); if (my !== token) return;
+    const c = new Chess(after), l = r.lines?.[0], san = l && c.move(uciObj(l.pv[0])).san;
+    z.msg = ["no", !l ? `${m.san}: 비기고 맙니다. 다시 찾아보세요` : 1 - winOf(l) < 0.55 ? `${m.san}에는 상대의 ${san} 응수가 있습니다. 다시 찾아보세요` : `${m.san}도 나쁘지 않지만 더 강한 수가 있습니다`]; panels();
+  } catch {}
+}
+function pzDone() { const z = G.pz; if (!z.shown) pzScore(1); G.over = { text: "", detail: "" }; draw(); }
+$("pzHint").onclick = () => {
+  const z = G.pz, u = z.sol[G.moves.length]; if (!myTurn() || !u) return;
+  pzScore(null); z.hint = z.hintAt === G.moves.length ? 2 : 1; z.hintAt = G.moves.length;
+  hintMv = z.hint === 1 ? { from: u.slice(0, 2), to: u.slice(0, 2) } : uciObj(u); z.msg = ["", z.hint === 1 ? "표시된 말을 움직여 보세요" : "표시된 칸으로 옮기면 됩니다"]; sel = null; draw();
+};
+$("pzShow").onclick = async () => {
+  const z = G.pz; if (!myTurn()) return; pzScore(0); z.shown = true; z.msg = ["", "정답을 보여 드립니다"]; const my = ++token; hintMv = null; z.mark = null; panels();
+  while (G.moves.length < z.sol.length) { pzPush(z.sol[G.moves.length]); await settled(); await sleep(650); if (my !== token) return; }
+  pzDone();
+};
+$("pzQuit").onclick = $("pzHome").onclick = home; $("pzGo").onclick = () => pzNext(pzRedo);
+function pzPanel() {
+  const z = G.pz, side = G.color === "w" ? "백" : "흑", done = !!G.over; $("pzSide").textContent = `${side}으로 풀기`; $("pzNow").textContent = pzRedo ? "복습 · 점수 변화 없음" : `내 점수 ${pzS.r}${pzS.streak > 1 ? ` · 연속 ${pzS.streak}` : ""}`;
+  const clean = !z.shown && z.scored && (z.delta > 0 || (!z.rated && !pzS.miss.includes(z.id)));
+  $("pzMsg").textContent = done ? (z.shown ? "정답을 확인했습니다" : clean ? "정답입니다!" : "풀었습니다") : z.msg[1]; $("pzMsg").className = done ? (z.shown ? "" : "ok") : z.msg[0];
+  $("pzTools").hidden = done; $("pzEnd").hidden = !done; $("pzHint").disabled = $("pzShow").disabled = !myTurn(); $("pzHint").lastElementChild.textContent = z.hintAt === G.moves.length ? "어디로?" : "힌트";
+  if (!done || z.told) return; z.told = true;
+  $("pzRes").textContent = `문제 난이도 ${z.r}` + (z.delta != null ? ` · 내 점수 ${pzS.r} (${z.delta >= 0 ? "+" : "−"}${Math.abs(z.delta)})` : z.rated ? " · 힌트를 써서 점수는 그대로입니다" : pzS.miss.includes(z.id) ? " · 다음 복습에 다시 나옵니다" : " · 복습 완료");
+  const V = { own: "내", opp: "상대", oppS: "상대가", ownS: "내가" }, box = $("pzWhy"); box.replaceChildren();
+  const kinds = pzS.kind.split(" "), th = z.t.find((t) => kinds.includes(t)) ?? z.t.find((t) => t !== "endgame" && PZT[t]) ?? z.t.find((t) => PZT[t]); if (th) { const p = el("p"); p.append(el("b", "", PZT[th][0]), " " + PZT[th][1]); box.append(p); }
+  for (let i = 1, k = 0; i < G.moves.length && k < 3; i += 2, k++) {
+    const f = features(fens[i], G.moves[i], G.moves[i - 1].slice(2, 4)), rep = G.moves[i + 1], H = chess.history();
+    const gave = rep?.slice(2, 4) === f.m.to && G.moves[i + 2] && VAL[f.m.piece] > (f.m.captured ? VAL[f.m.captured] : 0) && VAL[f.m.piece] > 1; // 내준 말을 상대가 잡음
+    const w = (gave ? [`${josa(NAME[f.m.piece], "을/를")} 일부러 내주는 수입니다. 상대가 ${H[i + 1]}로 잡으면 ${H[i + 2]}${H[i + 2].endsWith("#") ? "로 끝납니다" : "가 이어집니다"}.`] : pros(f, V).slice(0, 2)).join(" "); if (!w) continue;
+    const p = el("p"); p.append(el("b", "", chess.history()[i]), " " + w); box.append(p);
+  }
+}
 
 /* ---------- 기물 모양 ---------- */
 $("skins").innerHTML = [["soft", "부드러운"], ["warm", "따뜻한"], ["classic", "기존"]].map(([k, n]) => `<label><input type="radio" name="skin" value="${k}"${k === skin ? " checked" : ""}><span><i><img src="${PIECES[k].wn}" alt=""><img src="${PIECES[k].bq}" alt=""></i>${n}</span></label>`).join("");

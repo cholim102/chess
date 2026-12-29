@@ -21,3 +21,6 @@ chess.js 1.4.0 (chess.js, maia-worker.js)
 
 오프닝 이름 (openings.json)
   lichess-org/chess-openings, CC0 1.0  https://github.com/lichess-org/chess-openings
+
+Lichess puzzle database (CC0 1.0): https://database.lichess.org/#puzzles
+  4,058 popular puzzles selected by the Patzer project (MIT, https://github.com/SikamikanikoBG/patzer), re-checked with Stockfish 19 lite.
