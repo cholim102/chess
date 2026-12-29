@@ -1,7 +1,9 @@
 import { Chess } from "./chess.js";
 import { LEVELS, HOW } from "./levels.js";
 import { PIECES } from "./pieces.js";
-import { features, sayMine, sayAI, saySituation, situationDetail, setTone, T } from "./explain.js";
+import { features, sayMine, sayAI, saySituation, situationDetail, setTone, T, josa } from "./explain.js";
+import { BOSSES, bossOf, pickStyled } from "./boss.js";
+import { face } from "./bossart.js";
 import { KIND, BAD, judge, accuracy, winOf, explainStep, report, bookKey, grade as gradeWord } from "./review.js";
 
 const $ = (id) => document.getElementById(id);
@@ -111,12 +113,12 @@ function maia3() {
       const w = new Worker("maia-worker.js", { type: "module" });
       w.onerror = (e) => { no(new Error(e.message || "Maia")); for (const x of maiaWait.values()) x.no(new Error("Maia")); maiaWait.clear(); };
       w.onmessage = ({ data }) => {
-        if (data.type === "ready") return ok((fen, prior, elo, temp) => new Promise((y, n) => {
+        if (data.type === "ready") return ok((fen, prior, elo, temp, policy) => new Promise((y, n) => {
           const id = ++maiaId; maiaWait.set(id, { y, no: n });
-          w.postMessage({ type: "move", id, fen, prior, elo, temp });
+          w.postMessage({ type: "move", id, fen, prior, elo, temp, policy });
         }));
         const p = maiaWait.get(data.id); maiaWait.delete(data.id);
-        if (data.type === "move") p?.y(data.uci);
+        if (data.type === "move") p?.y(data.moves ?? data.uci);
         else (p?.no ?? no)(new Error(data.message));
       };
       w.postMessage({ type: "load", base: document.baseURI, bytes }, [bytes]);
@@ -131,9 +133,12 @@ function sfDepth(elo) {
   const e = (elo - 1320) / 1870;
   return 2 + Math.ceil(Math.min(19, Math.max(0, ((37.2473 * e - 40.8525) * e + 22.2943) * e - 0.311438)));
 }
-async function aiMove(level, fen, prior) {
+async function aiMove(level, fen, prior, style) {
   const L = LEVELS.find((x) => x.r === level) ?? LEVELS[0];
-  if (L.e === "m") return (await maia3())(fen, prior, L.elo, L.t);
+  if (L.e === "m") {
+    const r = await (await maia3())(fen, prior, L.elo, L.t, !!style);
+    return style ? pickStyled(fen, r, L.t, style) : r;
+  }
   const go = await stockfish();
   return (await (L.elo ? go(fen, L.elo, `go depth ${sfDepth(L.elo)} nodes 50000`) : go(fen, 0, `go movetime ${G?.tc ? Math.round(Math.max(60, Math.min(1500, G.clk[chess.turn()] / 25))) : 1500}`))).move;
 }
@@ -159,12 +164,99 @@ let held = G?.moves && !G.over ? G : null; // 두다 만 대국. 시작 화면�
 G = null; replay();
 
 let skin = store.get("skin", "soft"); if (!PIECES[skin]) skin = "soft";
-let coach = store.get("coach", false), tc = store.get("tc", 0); if (![0, 1, 3, 5, 10].includes(tc)) tc = 0;
+let coachWant = store.get("coach", false), coach = coachWant, tc = store.get("tc", 0); if (![0, 1, 3, 5, 10].includes(tc)) tc = 0;
 let R = null; // 경기 리뷰 {P: 국면별 엔진 계산, J: 수별 평가, line: 최선 수순 보기}
 const NAME = { p: "폰", n: "나이트", b: "비숍", r: "룩", q: "퀸", k: "킹" };
 const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const live = () => view === fens.length - 1;
+const foe = (g) => bossOf(g?.boss)?.name ?? `AI ${+(g?.level ?? level)}`; // 상대 이름
 const myTurn = () => G && !R && !G.over && live() && chess.turn() === G.color;
+/* ---------- 보스 도전 ---------- */
+// 진행 기록 {id: {s: 얻은 별(1 승리, 2 도움 없이, 4 빠르게), l: 연속 패배 수, n: 도전 수}}
+let prog = store.get("bosses", {}), mode = store.get("mode", "free"), bossWeak = false;
+const star = (B) => prog[B.id]?.s ?? 0, stars = (s) => (s & 1) + ((s >> 1) & 1) + ((s >> 2) & 1);
+const bossOpen = (B) => { const i = BOSSES.indexOf(B); return i === 0 || !!(star(BOSSES[i - 1]) & 1) || !!star(B); };
+const nextUp = () => BOSSES.find((b) => bossOpen(b) && !star(b)) ?? BOSSES[0];
+let bossSel = nextUp().id;
+const SHUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M5.500 11h13v9h-13z"/></svg>';
+const goals = (B) => [[1, "승리"], [2, "힌트·무르기 없이 승리"], [4, `${B.fast}수 안에 승리`]];
+const starHtml = (s) => `<span class="st" role="img" aria-label="별 ${stars(s)}개">${[0, 1, 2].map((i) => `<i${i < stars(s) ? ' class="y"' : ""}>★</i>`).join("")}</span>`;
+function setMode(m) { mode = m; store.set("mode", m); document.querySelectorAll("[name=mode]").forEach((x) => (x.checked = x.value === m)); }
+function bossMenu() {
+  const on = mode === "boss"; $("freeBox").hidden = $("coachBox").hidden = on; $("bossPick").hidden = !on; $("start").disabled = false; $("start").textContent = "새 대국 시작";
+  if (!on) return;
+  const list = BOSSES.filter((b) => !b.secret || bossOpen(b)), B = bossOf(bossSel), open = bossOpen(B), P = prog[B.id] ?? {};
+  $("bossAll").textContent = `${BOSSES.filter((b) => !b.secret && star(b) & 1).length}/10 격파 · 별 ${list.reduce((a, b) => a + stars(star(b)), 0)}개`;
+  $("bossGrid").innerHTML = list.map((b) => { const o = bossOpen(b); return `<button data-b="${b.id}" class="${o ? "" : "no"}" aria-pressed="${b.id === B.id}" aria-label="${o ? `${b.name}, 별 ${stars(star(b))}개` : "아직 만나지 못한 보스"}">${face(b.id, star(b) & 1 ? "ko" : "normal")}<b>${o ? b.name : SHUT}</b>${o ? starHtml(star(b)) : ""}</button>`; }).join("");
+  $("bossInfo").innerHTML = open
+    ? `<b>${B.name}</b> <span class="sm">${B.title}</span><p class="sm">${B.r ? `실력 약 ${B.r} · ` : ""}${B.habit}</p><ul>${goals(B).map(([k, t]) => `<li class="${(P.s ?? 0) & k ? "y" : ""}">★ ${t}</li>`).join("")}</ul>`
+    : `<b>???</b><p class="sm">앞의 보스를 쓰러뜨리면 만날 수 있습니다.</p>`;
+  const w = open && (P.l ?? 0) >= 2 && !(P.s & 1) && B.weak !== B.base; if (!w) bossWeak = false;
+  $("weakBox").hidden = !w; $("weak").checked = bossWeak;
+  $("start").disabled = !open; $("start").textContent = open ? `${B.name}에게 도전` : "아직 잠겨 있습니다";
+}
+$("bossGrid").onclick = (e) => { const b = e.target.closest("[data-b]")?.dataset.b; if (b) { bossSel = b; bossWeak = false; bossMenu(); $("bossGrid").querySelector(`[data-b=${b}]`).focus({ preventScroll: true }); } };
+$("weak").onchange = (e) => { bossWeak = e.target.checked; };
+document.querySelectorAll("[name=mode]").forEach((x) => (x.onchange = () => { setMode(x.value); if (mode === "boss") bossSel = nextUp().id; draw(); }));
+setMode(mode);
+
+// 체력: 남은 기물 점수 + 킹 10. 체크메이트면 0
+const MAXHP = 49;
+const hpOf = (p, c) => (p.isCheckmate() && p.turn() === c ? 0 : p.board().flat().reduce((a, x) => a + (x?.color === c ? VAL[x.type] : 0), 10));
+let shownHp = null, mood = "normal", bossTok = 0, lastSay = "";
+function setFace(m) { mood = m; const f = $("bFace"), k = G.boss + m; if (f.memo !== k) { f.memo = k; f.innerHTML = face(G.boss, m); } }
+function hurt(box, bar, d) {
+  if (!motion || matchMedia("(prefers-reduced-motion:reduce)").matches) return;
+  const t = document.createElement("span"); t.className = "dmg" + (d > 0 ? " up" : ""); t.textContent = d > 0 ? `+${d}` : `−${-d}`; box.append(t);
+  const big = d <= -5; t.animate([{ transform: "translateY(8px) scale(.5)", opacity: 0 }, { transform: `translateY(-4px) scale(${big ? 1.5 : 1.2})`, opacity: 1, offset: 0.2 }, { transform: "translateY(-8px) scale(1)", opacity: 1, offset: 0.7 }, { transform: "translateY(-22px)", opacity: 0 }], { duration: 1200, fill: "both" }); setTimeout(() => t.remove(), 1250);
+  if (d < 0) bar.animate([0, -7, 7, -5, 5, -2, 0].map((x) => ({ transform: `translateX(${big ? x * 1.5 : x}px)` })), { duration: 380 });
+}
+function bossPaint(pos) {
+  if (!G?.boss || R) { shownHp = null; return; }
+  const B = bossOf(G.boss), info = busy && !G.over ? waiting() : G.weak ? "약하게 도전" : ""; if ($("bName").textContent !== B.name) $("bName").textContent = B.name; if ($("bInfo").textContent !== info) $("bInfo").textContent = info; setFace(mood);
+  if (flies.length) return; // 말이 닿은 뒤에 체력이 줄어듭니다
+  const op = G.color === "w" ? "b" : "w", now = { id: G.id, n: view }; now.op = hpOf(pos, op); now.me = hpOf(pos, G.color);
+  if (G.over && live()) { if (G.score === 1) now.op = 0; if (G.score === 0) now.me = 0; }
+  const was = shownHp; shownHp = now;
+  if (was && was.op === now.op && was.me === now.me && was.id === now.id) return;
+  for (const [k, bar, num] of [["op", "bHp", "bHpN"], ["me", "myHp", "myHpN"]]) {
+    const v = now[k]; $(bar).firstElementChild.style.width = Math.min(100, (100 * v) / MAXHP) + "%"; $(bar).classList.toggle("low", v <= 20); $(num).textContent = v; $(bar).setAttribute("aria-label", `${k === "op" ? "보스" : "내"} 체력 ${v}`);
+    if (was?.id === now.id && now.n === was.n + 1 && v !== was[k]) hurt($(bar).parentElement, k === "op" ? $("bFace") : $(bar), v - was[k]);
+  }
+}
+// 보스의 표정과 한마디
+async function bossSay() {
+  const my = ++bossTok; if (!G?.boss || R) return;
+  const B = bossOf(G.boss), n = G.moves.length; let k = "", m = "normal";
+  if (G.over) { k = G.score === 1 ? "lose" : G.score ? "draw" : "win"; m = G.score === 1 ? "ko" : G.score ? "normal" : "happy"; }
+  else if (!n || !lastSay || lastSay.id !== G.id) k = (prog[B.id]?.l ?? 0) > 0 || star(B) ? "again" : "intro";
+  else {
+    const san = chess.history().at(-1), mine = chess.turn() !== G.color, cap = san.includes("x"), chk = san.includes("+");
+    k = mine ? (chk ? "inCheck" : cap ? "hit" : "") : chk ? "check" : cap ? "took" : ""; m = mine ? (chk || cap ? "hurt" : "normal") : cap || chk ? "happy" : "normal";
+  }
+  await settled(); if (my !== bossTok || !G?.boss) return;
+  setFace(m); if (!k) return;
+  const L = B.say[k], old = lastSay?.t, t = L.length > 1 ? L.filter((x) => x !== old)[Math.floor(Math.random() * (L.length - (L.includes(old) ? 1 : 0)))] : L[0];
+  lastSay = { id: G.id, t }; const p = $("bSay"); p.textContent = t; if (motion) p.animate([{ transform: "scale(.94)", opacity: 0.4 }, { transform: "none", opacity: 1 }], { duration: 180 });
+}
+function bossEnd(score, why) {
+  const B = bossOf(G.boss), P = (prog[B.id] ??= { s: 0, l: 0, n: 0 }), mv = Math.ceil((G.moves.length + (G.color === "w" ? 0 : -1)) / 2), had = P.s, first = !(had & 1);
+  P.n++; if (score === 1) { P.l = 0; G.won = 1 | (!G.weak && !G.assisted ? 2 : 0) | (!G.weak && mv <= B.fast ? 4 : 0); P.s |= G.won; } else { P.l++; G.won = 0; }
+  const nx = BOSSES[BOSSES.indexOf(B) + 1]; G.fresh = P.s & ~had; G.next = score === 1 && first && nx ? nx.id : null;
+  store.set("bosses", prog);
+  G.over = { text: score === 1 ? `${josa(B.name, "을/를")} 쓰러뜨렸습니다` : score ? `${josa(B.name, "과/와")} 비겼습니다` : `${B.name}에게 졌습니다`,
+    detail: `${why}, 내 수 ${mv}번.` + (G.next ? (nx.secret ? " 숨어 있던 보스가 나타났습니다!" : " 새 보스가 열렸습니다!") : "") + (score !== 1 && P.l >= 2 && first && B.weak !== B.base ? " 보스 화면에서 ‘약하게 도전’을 켤 수 있습니다." : "") + (score === 1 && G.weak ? " 약하게 도전한 판이라 별은 1개까지입니다." : "") };
+}
+function bossResult() {
+  const B = bossOf(G.boss); $("resB").hidden = !B; $("change").textContent = B ? "보스 고르기" : "상대 바꾸기"; $("again").textContent = B ? "다시 도전" : "다시 두기";
+  const nx = B && G.score === 1 ? bossOf(G.next) ?? BOSSES[BOSSES.indexOf(B) + 1] : null; $("nextB").hidden = !nx; $("review").classList.toggle("go", !nx);
+  if (!B) return;
+  if (nx) { $("nextB").textContent = `다음 보스: ${nx.name}`; $("nextB").onclick = () => { bossSel = nx.id; home(); bossSel = nx.id; bossWeak = false; bossMenu(); }; }
+  const key = G.id + "r"; if ($("resB").memo === key) return; $("resB").memo = key;
+  $("resB").innerHTML = goals(B).map(([k, t]) => `<div class="${prog[B.id]?.s & k ? "y" : ""}"><i>★</i>${t}</div>`).join("");
+  if (motion) [...$("resB").querySelectorAll("i")].forEach((e, i) => { if (G.fresh & (1 << i)) e.animate([{ transform: "scale(0) rotate(-90deg)" }, { transform: "scale(1.7) rotate(12deg)", offset: 0.6 }, { transform: "none" }], { duration: 480, delay: 350 + i * 260, fill: "backwards", easing: "ease-out" }); });
+}
+
 // 기물 SVG에는 그림자 효과가 있어 그릴 때마다 무겁습니다. 한 번만 비트맵으로 바꿔 두고 씁니다.
 const sprites = {};
 async function rasterize(k) {
@@ -269,7 +361,8 @@ const arr = !j || !R ? "" : (j.d.better ? arrow(j.bestUci, rev, "#2f9468") : "")
   const me = G?.color === "b" ? -bal : bal;
   $("myInfo").textContent = me > 0 ? `기물 +${me}` : "";
   const think = busy && G && !G.over;
-  $("opName").textContent = `AI ${G ? G.level : level}`;
+  $("opName").textContent = foe(G);
+  bossPaint(pos);
   $("opInfo").textContent = R ? "" : think ? waiting() : me < 0 ? `기물 +${-me}` : "";
   $("turn").textContent = !G ? "상대를 고르세요" : G.over && live() ? "대국 종료" : !live() ? "지난 수를 보는 중" : chess.turn() === G.color ? (chk ? "체크입니다. 내 차례" : "내 차례") : "상대 차례";
 }
@@ -290,11 +383,12 @@ setInterval(() => { if (busy && G && !G.over) { $("opInfo").textContent = waitin
 let shownMoves = "", shownR = false;
 function panels() {
   $("setup").hidden = !!G; $("game").hidden = !G;
-  $("resume").hidden = !held; if (held) $("resume").textContent = `두던 대국 이어서 두기 · AI ${held.level}${held.tc ? ` · ${clkText(held.clk[held.color])} 남음` : ""}`;
+  $("resume").hidden = !held; if (held) $("resume").textContent = `두던 대국 이어서 두기 · ${foe(held)}${held.tc ? ` · ${clkText(held.clk[held.color])} 남음` : ""}`;
+  $("bossBox").hidden = !G?.boss || !!R; document.body.classList.toggle("bf", !!G?.boss && !R); document.body.classList.toggle("bm", !G && mode === "boss"); if (!G) bossMenu();
   $("ev").hidden = !R; $("coach").hidden = !coach || !G || !!R; document.body.classList.toggle("ch", coach && !!G && !R);
   if (!G) return;
   $("res").hidden = !G.over || !!R; $("tools").hidden = !!R || !!G.over; $("revCard").hidden = !R;
-  if (G.over) { $("resT").textContent = G.over.text; $("resD").textContent = G.over.detail; }
+  if (G.over) { $("resT").textContent = G.over.text; $("resD").textContent = G.over.detail; bossResult(); }
   $("undo").disabled = !!G.over || G.moves.length < (G.color === "w" ? 1 : 2);
   $("hint").disabled = !myTurn() || !!busy; $("resign").disabled = !!G.over;
   $("pv").disabled = view === 0; $("nx").disabled = live();
@@ -320,7 +414,7 @@ const saveG = () => store.set("game", G && !G.over ? G : held);
 let games = store.get("games", []);
 function keepGame(P) {
   let g = games.find((x) => x.t === G.t);
-  if (!g) games.push((g = { t: G.t, moves: [...G.moves], color: G.color, level: G.level, over: G.over, score: G.score, tc: G.tc }));
+  if (!g) games.push((g = { t: G.t, moves: [...G.moves], color: G.color, level: G.level, boss: G.boss, over: G.over, score: G.score, tc: G.tc }));
   if (P) g.P = P;
   games = games.slice(-30); store.set("games", games);
 }
@@ -340,17 +434,18 @@ function endCheck() {
 }
 function finish(score, why) {
   const t = score === 1 ? "이겼습니다" : score ? "비겼습니다" : "졌습니다";
-  const rated = !G.assisted && (G.moves.length >= 10 || chess.isCheckmate());
+  const rated = !G.boss && !G.assisted && (G.moves.length >= 10 || chess.isCheckmate());
   G.over = { text: t, detail: `${why}. ` + (rated ? "점수 보정에 반영했습니다." : G.assisted ? "코치, 무르기, 힌트를 쓴 판이라 점수 보정에는 넣지 않았습니다." : "너무 짧아 점수 보정에는 넣지 않았습니다.") };
   G.t = Date.now(); G.score = score;
-  recs.push({ t: G.t, level: G.level, score, rated }); store.set("recs", recs); keepGame(); saveG(); rating();
+  if (G.boss) bossEnd(score, why);
+  recs.push({ t: G.t, level: G.level, boss: G.boss, score, rated }); store.set("recs", recs); keepGame(); saveG(); rating();
 }
 
 function play(uci, dropped) {
   settleClock();
   lastSan = chess.move(uciObj(uci)).san; G.moves.push(uci); fens.push(chess.fen()); if (G.tc) (G.ch ??= []).push({ ...G.clk });
   view = fens.length - 1; sel = null; hintMv = null;
-  endCheck(); saveG(); draw([{ before: fens[view - 1], uci, skip: dropped }]); coachSay();
+  endCheck(); saveG(); draw([{ before: fens[view - 1], uci, skip: dropped }]); coachSay(); bossSay();
 }
 async function aiTurn() {
   if (!G || G.over || chess.turn() === G.color) return;
@@ -358,7 +453,7 @@ async function aiTurn() {
   const t0 = performance.now();
   try {
     await settled(); if (my !== token) return;
-    const u = await aiMove(G.level, chess.fen(), fens.slice(-8, -1));
+    const u = await aiMove(G.level, chess.fen(), fens.slice(-8, -1), bossOf(G.boss)?.style);
     if (coach) { const cap = G.tc ? Math.min(4000, G.clk[chess.turn()] / 10) : 4000; await Promise.race([coachShown, sleep(cap)]); await sleep(G.tc ? Math.min(600, cap) : 850); }
     if (my !== token) return;
     await sleep(Math.max(0, (G.tc ? thinkTime() : 800) - (performance.now() - t0)));
@@ -385,7 +480,7 @@ let clkAt = 0;
 const clkOn = () => !!(G?.tc && !G.over && !R && G.moves.length && !(busy && waiting() !== "생각 중")); // AI 파일을 내려받는 동안은 멈춤
 function settleClock() { const now = performance.now(); if (clkAt && clkOn()) G.clk[chess.turn()] -= now - clkAt; clkAt = now; }
 const clkText = (ms) => { const t = Math.max(0, ms); return t < 20000 ? (Math.floor(t / 100) / 10).toFixed(1) : `${Math.floor(Math.ceil(t / 1000) / 60)}:${String(Math.ceil(t / 1000) % 60).padStart(2, "0")}`; };
-const clkEls = [["opClk", "copClk"], ["myClk", "cmyClk"]];
+const clkEls = [["opClk", "copClk", "bClk"], ["myClk", "cmyClk"]];
 function showClock() {
   const on = !!(G?.tc && !R);
   clkEls.forEach((ids, i) => {
@@ -398,7 +493,7 @@ function flagFall(side) {
   const win = side === "w" ? "b" : "w", bare = chess.board().flat().every((p) => !p || p.color !== win || p.type === "k");
   token++; busy = 0; G.clk[side] = 0; sel = hintMv = null; ghost?.remove(); ghost = down = null; $("promo")?.remove();
   if (bare) finish(0.5, side === G.color ? "내 시간이 끝났지만 상대에게 킹만 남음" : "상대 시간이 끝났지만 나에게 킹만 남음"); else finish(side === G.color ? 0 : 1, side === G.color ? "내 시간 초과" : "상대 시간 초과");
-  draw(); coachSay();
+  draw(); coachSay(); bossSay();
 }
 setInterval(() => { if (!G?.tc) return; if (!document.hidden) settleClock(); showClock(); if (clkOn() && G.clk[chess.turn()] <= 0) flagFall(chess.turn()); }, 100);
 document.addEventListener("visibilitychange", () => { // 앱을 벗어나면 멈추고 저장
@@ -450,22 +545,27 @@ board.addEventListener("click", (e) => { if (e.detail === 0) tap(e.target.closes
 /* ---------- 버튼 ---------- */
 function start() {
   const c = document.querySelector("[name=col]:checked").value;
-  held = null; R = null; G = { moves: [], color: c === "r" ? (Math.random() < 0.5 ? "w" : "b") : c, level, assisted: false, over: null };
+  const B = mode === "boss" ? bossOf(bossSel) : null; if (B && !bossOpen(B)) return;
+  held = null; R = null; G = { moves: [], color: c === "r" ? (Math.random() < 0.5 ? "w" : "b") : c, level: B ? (bossWeak ? B.weak : B.base) : level, assisted: false, over: null };
+  if (B) { G.boss = B.id; G.weak = bossWeak; } coach = coachWant && !B;
   if (tc) { G.tc = tc; G.clk = { w: tc * 60000, b: tc * 60000 }; G.ch = []; } clkAt = performance.now();
-  flip = false; sel = hintMv = null; token++; busy = 0; $("err").hidden = true; replay(); saveG(); rating(); draw(); coachSay(); aiTurn(); scrollTo(0, 0);
-  if (LEVELS.find((x) => x.r === level)?.e === "m") maia3().catch(() => {}); // 첫 수가 늦지 않게 미리 준비
+  flip = false; sel = hintMv = null; token++; busy = 0; $("err").hidden = true; replay(); saveG(); rating(); draw(); coachSay(); bossSay(); aiTurn(); scrollTo(0, 0);
+  if (LEVELS.find((x) => x.r === G.level)?.e === "m") maia3().catch(() => {}); // 첫 수가 늦지 않게 미리 준비
 }
-$("start").onclick = $("again").onclick = start;
+$("start").onclick = start;
+$("again").onclick = () => { setMode(G.boss ? "boss" : "free"); if (G.boss) { bossSel = G.boss; bossWeak = !!G.weak; } start(); };
 function home() {
   settleClock(); // 설정 화면으로. 두던 대국은 남겨 둠
   if (G && !G.over) held = G.moves.length ? G : null;
-  R = null; G = null; token++; coachTok++; busy = 0; sel = hintMv = null; flip = false; saveG(); replay(); rating(); draw(); $("sheet").close(); scrollTo(0, 0);
+  if (G) setMode(G.boss ? "boss" : "free");
+  R = null; G = null; coach = coachWant; token++; coachTok++; busy = 0; sel = hintMv = null; flip = false; saveG(); replay(); rating(); draw(); $("sheet").close(); scrollTo(0, 0);
 }
 $("change").onclick = $("new").onclick = home;
 $("resume").onclick = () => {
   G = held; held = null; flip = false; token++; busy = 0; clkAt = performance.now();
   try { replay(); } catch { G = null; replay(); }
-  saveG(); rating(); draw(); coachSay(); aiTurn(); scrollTo(0, 0);
+  coach = coachWant && !G?.boss;
+  saveG(); rating(); draw(); coachSay(); bossSay(); aiTurn(); scrollTo(0, 0);
 };
 $("undo").onclick = () => {
   token++; busy = 0; $("err").hidden = true;
@@ -473,7 +573,7 @@ $("undo").onclick = () => {
   settleClock();
   pop(); if (G.moves.length % 2 !== (G.color === "w" ? 0 : 1)) pop();
   if (G.tc) { G.ch.length = G.moves.length; G.clk = G.ch.length ? { ...G.ch.at(-1) } : { w: G.tc * 60000, b: G.tc * 60000 }; }
-  G.assisted = true; sel = hintMv = null; replay(); saveG(); draw(back); coachSay(); aiTurn();
+  G.assisted = true; sel = hintMv = null; replay(); saveG(); draw(back); coachSay(); bossSay(); aiTurn();
 };
 $("hint").onclick = async () => {
   const my = ++token; busy = my; G.assisted = true; saveG(); $("hint").lastElementChild.textContent = "계산 중"; panels();
@@ -488,7 +588,7 @@ for (const d of document.querySelectorAll("dialog")) d.onclick = (e) => { if (e.
 let armed = 0;
 $("resign").onclick = () => {
   if (Date.now() - armed > 3000) { armed = Date.now(); $("resign").lastElementChild.textContent = "정말요?"; setTimeout(() => ($("resign").lastElementChild.textContent = "기권"), 3000); return; }
-  armed = 0; $("resign").lastElementChild.textContent = "기권"; token++; busy = 0; finish(0, "기권"); draw();
+  armed = 0; $("resign").lastElementChild.textContent = "기권"; token++; busy = 0; finish(0, "기권"); draw(); bossSay();
 };
 const go = (i) => { clearFly(); if (R) { R.line = null; R.tab = "mv"; } view = Math.max(0, Math.min(fens.length - 1, i)); sel = null; draw(); };
 $("pv").onclick = () => step(-1); $("nx").onclick = () => step(1);
@@ -505,7 +605,7 @@ $("moves").onclick = (e) => { const i = e.target.closest("button")?.dataset.i; i
 addEventListener("keydown", (e) => { if (!G || e.target.matches?.("input")) return; if (e.key === "ArrowLeft") step(-1); if (e.key === "ArrowRight") step(1); });
 $("copy").onclick = async () => {
   const s = G.score ?? recs.at(-1)?.score, w = s === 0.5 ? "1/2-1/2" : (s === 1) === (G.color === "w") ? "1-0" : "0-1";
-  const names = G.color === "w" ? ["나", `AI ${G.level}`] : [`AI ${G.level}`, "나"];
+  const names = G.color === "w" ? ["나", foe(G)] : [foe(G), "나"];
   const pgn = `[White "${names[0]}"]\n[Black "${names[1]}"]\n[Result "${w}"]\n${G.tc ? `[TimeControl "${G.tc * 60}"]\n` : ""}\n` + chess.history().map((m, i) => (i % 2 ? m : `${i / 2 + 1}. ${m}`)).join(" ") + " " + w;
   try { await navigator.clipboard.writeText(pgn); $("copy").textContent = "복사했습니다"; } catch { $("copy").textContent = "복사 실패"; }
   setTimeout(() => ($("copy").textContent = "기보 복사"), 1800);
@@ -538,7 +638,7 @@ function rating() {
   const near = LEVELS.reduce((a, b) => (Math.abs(b.r - e.r) < Math.abs(a.r - e.r) ? b : a)).r;
   $("estD").textContent = !e.n ? "점수를 적고 대국을 끝내면, 승패로 AI의 표시 점수를 내 점수 기준으로 고쳐 보여 줍니다. 코치, 무르기, 힌트를 쓴 판은 빠집니다."
     : `${e.n}판 반영. 지금 비슷한 상대는 AI ${near}입니다. ` + (e.n < 20 ? "20판쯤 쌓일 때까지는 참고용으로 보세요." : "");
-  $("recs").innerHTML = recs.slice(-10).reverse().map((r) => `<li><b class="${r.score === 1 ? "w" : ""}">${r.score === 1 ? "승" : r.score ? "무" : "패"}</b><span>AI ${+r.level}${r.rated ? "" : " (제외)"}</span><span class="sm">${new Date(+r.t).toLocaleDateString("ko-KR", { month: "short", day: "numeric" })}</span>${games.some((g) => g.t === r.t && g.moves.length) ? `<button data-t="${+r.t}">리뷰</button>` : "<span></span>"}</li>`).join("");
+  $("recs").innerHTML = recs.slice(-10).reverse().map((r) => `<li><b class="${r.score === 1 ? "w" : ""}">${r.score === 1 ? "승" : r.score ? "무" : "패"}</b><span>${foe(r)}${r.boss ? "" : r.rated ? "" : " (제외)"}</span><span class="sm">${new Date(+r.t).toLocaleDateString("ko-KR", { month: "short", day: "numeric" })}</span>${games.some((g) => g.t === r.t && g.moves.length) ? `<button data-t="${+r.t}">리뷰</button>` : "<span></span>"}</li>`).join("");
   $("wipe").hidden = !recs.length;
   if (!G) $("opName").textContent = `AI ${level}`;
 }
@@ -564,7 +664,7 @@ const loadBook = () => (book ??= fetch("openings.json").then((r) => r.json()).ca
 async function openReview(g, deep) {
   if (!g?.moves.length) return;
   token++; busy = 0;
-  if (g !== G) { G = { moves: [...g.moves], color: g.color, level: g.level, assisted: false, over: g.over, score: g.score, t: g.t, tc: g.tc, clk: { w: 0, b: 0 } }; saveG(); flip = false; replay(); }
+  if (g !== G) { G = { moves: [...g.moves], color: g.color, level: g.level, boss: g.boss, assisted: false, over: g.over, score: g.score, t: g.t, tc: g.tc, clk: { w: 0, b: 0 } }; saveG(); flip = false; replay(); }
   G.t ??= recs.at(-1)?.t ?? Date.now();
   const saved = games.find((x) => x.t === G.t)?.P;
   const my = (R = { tab: "rep", P: deep ? [] : [...(saved ?? [])], J: [], line: null, deep, err: null, busy: true });
@@ -655,7 +755,7 @@ function drawReview() {
 function drawReport() {
   const box = $("report"), n = G.moves.length, done = R.J.length, me = G.color, ai = me === "w" ? "b" : "w"; box.replaceChildren();
   const hero = el("section", "hero"), res = G.score === 1 ? "이겼습니다" : G.score === 0.5 ? "비겼습니다" : G.score === 0 ? "졌습니다" : G.over?.text ?? "";
-  hero.append(el("h2", "", res), el("p", "sm", `AI ${G.level} · ${G.tc ? `${G.tc}분 · ` : ""}${Math.ceil(n / 2)}수 · 나는 ${me === "w" ? "백" : "흑"}`)); box.append(hero);
+  hero.append(el("h2", "", res), el("p", "sm", `${foe(G)} · ${G.tc ? `${G.tc}분 · ` : ""}${Math.ceil(n / 2)}수 · 나는 ${me === "w" ? "백" : "흑"}`)); box.append(hero);
   if (R.err) return box.append(el("p", "pad", `분석하지 못했습니다(${R.err}). 리뷰를 닫았다가 다시 열어 보세요.`));
   const W = 300, H = 90, X = (i) => (i / n) * W, pts = [0.5, ...R.J.map((x) => x.wWhite)].map((v, i) => `${X(i).toFixed(1)},${(H - v * H).toFixed(1)}`);
   const graph = el("div", "graph");
@@ -667,7 +767,7 @@ function drawReport() {
     p.append(el("p", "", `${R.deep ? "더 깊게 " : ""}한 수씩 분석하고 있습니다. ${done}/${n}`), b, graph); return box.append(p);
   }
   const acc = accuracy(R.J), rp = report(R.J, fens, me), f = (v) => (v == null ? "–" : v.toFixed(1));
-  const ac = el("section", "acc"); for (const [t, s] of [["나", me], [`AI ${G.level}`, ai]]) { const d = el("div", s === "w" ? "wh" : "bl"); d.append(el("span", "", t), el("b", "", f(acc[s])), el("span", "", "정확도")); ac.append(d); } box.append(ac);
+  const ac = el("section", "acc"); for (const [t, s] of [["나", me], [foe(G), ai]]) { const d = el("div", s === "w" ? "wh" : "bl"); d.append(el("span", "", t), el("b", "", f(acc[s])), el("span", "", "정확도")); ac.append(d); } box.append(ac);
   // 총평
   const say = [], mv = (j) => `${moveNo(j.i)} ${j.me.san}`;
   if (rp.name) say.push(`오프닝은 ${rp.name}이고, ${Math.ceil(rp.bookEnd / 2)}수까지 이론대로 진행됐습니다.`);
@@ -763,15 +863,15 @@ async function coachSay() {
     if (!G.over) await lookAt(fens[n]);
   } catch { render(true); coachDone?.(); }
 }
-function setCoach(on) { coach = on; if (!on) coachDone?.(); store.set("coach", on); $("coachOn").checked = $("coachOn2").checked = on; showTone(); draw(); coachSay(); if (G) scrollTo(0, 0); }
-$("coachOn").checked = $("coachOn2").checked = coach;
+function setCoach(on) { coachWant = on; coach = on && !G?.boss; if (!on) coachDone?.(); store.set("coach", on); $("coachOn").checked = $("coachOn2").checked = on; showTone(); draw(); coachSay(); if (G) scrollTo(0, 0); }
+$("coachOn").checked = $("coachOn2").checked = coachWant;
 let tone = store.get("tone", "friend"); setTone(tone);
 const tonePick = document.querySelectorAll(".tone");
 tonePick.forEach((box, i) => {
   box.innerHTML = [["friend", "친구 말투"], ["polite", "존댓말"]].map(([k, n]) => `<label><input type="radio" name="tone${i}" value="${k}"${k === tone ? " checked" : ""}><span>${n}</span></label>`).join("");
   box.onchange = (e) => { tone = e.target.value; store.set("tone", tone); setTone(tone); document.querySelectorAll(`.tone [value=${tone}]`).forEach((x) => (x.checked = true)); coachSay(); };
 });
-const showTone = () => tonePick.forEach((x) => (x.hidden = !coach)); showTone();
+const showTone = () => tonePick.forEach((x) => (x.hidden = !coachWant)); showTone();
 $("times").innerHTML = [[0, "무제한"], [1, "1분"], [3, "3분"], [5, "5분"], [10, "10분"]].map(([k, n]) => `<label><input type="radio" name="tc" value="${k}"${k === tc ? " checked" : ""}><span>${n}</span></label>`).join("");
 $("times").onchange = (e) => { tc = +e.target.value; store.set("tc", tc); };
 $("motionOn").checked = motion; $("motionOn").onchange = (e) => { motion = e.target.checked; store.set("motion", motion); };
