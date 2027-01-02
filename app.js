@@ -4,7 +4,7 @@ import { PIECES } from "./pieces.js";
 import { features, sayMine, sayAI, saySituation, situationDetail, setTone, T, josa, pros } from "./explain.js";
 import { BOSSES, ZONES, perZone, FIRST, bossOf, pickStyled, pickLine } from "./boss.js";
 import { face } from "./bossart.js";
-import { RULES, COURSES, DRILLS, LINES } from "./learn.js";
+import { RULES, COURSES, DRILLS, DETAIL, CHAPTERS, LINES } from "./learn.js";
 import { KIND, BAD, judge, accuracy, winOf, explainStep, report, bookKey, grade as gradeWord } from "./review.js";
 
 const $ = (id) => document.getElementById(id);
@@ -173,10 +173,10 @@ let coachWant = store.get("coach", false), coach = coachWant, tc = store.get("tc
 let R = null; // 경기 리뷰 {P: 국면별 엔진 계산, J: 수별 평가, line: 최선 수순 보기}
 const NAME = { p: "폰", n: "나이트", b: "비숍", r: "룩", q: "퀸", k: "킹" };
 const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-const study = (g) => !!(g && (g.pz || g.ln || g.pr || g.co)); // 대국이 아닌 연습
+const study = (g) => !!(g && (g.pz || g.ln || g.pr || g.co || g.ls)); // 대국이 아닌 연습
 const live = () => view === fens.length - 1;
 const foe = (g) => bossOf(g?.boss)?.name ?? `AI ${+(g?.level ?? level)}`; // 상대 이름
-const myTurn = () => G && !R && !G.pz?.wait && !G.over && live() && chess.turn() === G.color;
+const myTurn = () => G && !R && !G.pz?.wait && (!G.ls || G.ls.can) && !G.over && live() && chess.turn() === G.color;
 /* ---------- 보스 도전 ---------- */
 // 진행 기록 {id: {s: 얻은 별(1 승리, 2 도움 없이, 4 빠르게), l: 연속 패배 수, n: 도전 수}}
 let prog = store.get("bosses", {}), mode = store.get("mode", "free"), bossWeak = false;
@@ -350,10 +350,10 @@ function paintBoard() {
   const j = line || !view ? null : R ? R.J[view - 1] : coach && coachJ[view - 1]?.key === fens[view] && (view % 2 === 1) === (G.color === "w") ? coachJ[view - 1].j : null;
   let bj = j, bs = j ? last.to : null, bi = view - 1; // 표시할 평가, 칸, 몇 번째 수
   if (!bj && coach && G && !R && live() && view > 1 && coachJ[view - 2]?.key === fens[view - 1]) { const t = G.moves[view - 2].slice(2, 4); if (pos.get(t)?.color === G.color) { bj = coachJ[view - 2].j; bs = t; bi = view - 2; } }
-  const pm = (G?.pz ?? G?.ln)?.mark; if (pm && pm.n === view) { bj = { kind: pm.k }; bs = pm.s; bi = view; }
+  const pm = (G?.pz ?? G?.ln ?? G?.ls)?.mark; if (pm && pm.n === view) { bj = { kind: pm.k }; bs = pm.s; bi = view; }
   const kd = bj && (KIND[bj.kind] ?? PZK[bj.kind]), badge = bj ? { s: bs, col: kd[2], html: `<em style="background:${kd[2]}">${kd[1]}</em>` } : null;
   if (j) board.style.setProperty("--mark", KIND[j.kind][2]); else board.style.removeProperty("--mark");
-  const arr = G?.ln?.arrow && live() && !flies.length && myTurn() ? arrow(G.ln.arrow, rev, "#2f8f86") : !j || !R ? "" : (j.d.better ? arrow(j.bestUci, rev, "#2f9468") : "") + (j.bad && R.P[view]?.lines ? arrow(R.P[view].lines[0].pv[0], rev, "#d0503f") : "");
+  const arr = G?.ls && !R ? (flies.length ? "" : (view ? [] : lsPage().a ?? []).map((a) => arrow(a, rev, "#3f7fc0")).join("") + (G.ls.help && myTurn() ? arrow(G.ls.help, rev, "#2f8f86") : "")) : G?.ln?.arrow && live() && !flies.length && myTurn() ? arrow(G.ln.arrow, rev, "#2f8f86") : !j || !R ? "" : (j.d.better ? arrow(j.bestUci, rev, "#2f9468") : "") + (j.bad && R.P[view]?.lines ? arrow(R.P[view].lines[0].pv[0], rev, "#d0503f") : "");
   if (arrows.memo !== arr) arrows.innerHTML = arrows.memo = arr;
   const legal = sel ? chess.moves({ square: sel, verbose: true }) : [];
   const chk = pos.inCheck() ? pos.turn() : null;
@@ -363,7 +363,7 @@ function paintBoard() {
     const s = "abcdefgh"[f] + r, p = pos.get(s), t = legal.find((m) => m.to === s);
     if (p) bal += p.color === "w" ? VAL[p.type] : -VAL[p.type];
     const cls = "sq" + ((f + r) % 2 ? " d" : "") + (last && (last.from === s || last.to === s) ? " last" : "") + (sel === s ? " sel" : "") +
-      (hintMv && (hintMv.from === s || hintMv.to === s) ? " hint" : "") + (t ? " to" + (p || t.isEnPassant?.() ? " cap" : "") : "") + (p?.type === "k" && p.color === chk ? " chk" : "") + (ghost && down?.s === s ? " drag" : "") + (badge?.s === s ? " bd" + (i % 8 === 7 ? " er" : "") + (i < 8 ? " et" : "") : "");
+      (hintMv && (hintMv.from === s || hintMv.to === s) ? " hint" : "") + (G?.ls && !R && !view && lsPage().h?.includes(s) ? " hl" : "") + (t ? " to" + (p || t.isEnPassant?.() ? " cap" : "") : "") + (p?.type === "k" && p.color === chk ? " chk" : "") + (ghost && down?.s === s ? " drag" : "") + (badge?.s === s ? " bd" + (i % 8 === 7 ? " er" : "") + (i < 8 ? " et" : "") : "");
     const fl = flies.find((x) => x.to === s);
     const html = (fl ? (fl.cap ? img(fl.cap) : "") : p ? img(p) : "") + (badge?.s === s && !fl ? badge.html : "") + (i % 8 === 0 ? `<i class="r">${r}</i>` : "") + (i > 55 ? `<i class="f">${"abcdefgh"[f]}</i>` : "");
     const o = c.memo ?? (c.memo = {});
@@ -403,8 +403,8 @@ function panels() {
   $("resume").hidden = !held; if (held) $("resume").textContent = `두던 대국 이어서 두기 · ${foe(held)}${held.tc ? ` · ${clkText(held.clk[held.color])} 남음` : ""}`;
   $("bossBox").hidden = !G?.boss || !!R; document.body.classList.toggle("bf", !!G?.boss && !R); document.body.classList.toggle("bm", !G && mode !== "free"); document.body.classList.toggle("pz", study(G) && !R); document.body.classList.toggle("co", !!G?.co); if (!G) bossMenu();
   $("ev").hidden = !R; $("coach").hidden = !coach || !G || !!R; document.body.classList.toggle("ch", coach && !!G && !R);
-  $("pzTop").hidden = $("pzCard").hidden = !G?.pz; document.querySelector(".mv").hidden = !!(G?.pz || G?.ln || G?.co) && !(G.over && !G.co);
-  $("lnTop").hidden = $("lnCard").hidden = !(G?.ln || G?.pr || G?.co) || !!R;
+  $("pzTop").hidden = $("pzCard").hidden = !G?.pz; document.querySelector(".mv").hidden = !!(G?.pz || G?.ln || G?.co || G?.ls) && !(G.over && !G.co && !G.ls);
+  $("lnTop").hidden = $("lnCard").hidden = !(G?.ln || G?.pr || G?.co || G?.ls) || !!R; document.body.classList.toggle("les", !!G?.ls);
   if (!G) return;
   if (G.pz) pzPanel(); else if (study(G) && !R) lnPanel();
   $("res").hidden = !G.over || !!R || study(G); $("tools").hidden = !!R || !!G.over || (study(G) && !G.pr); $("revCard").hidden = !R;
@@ -485,7 +485,7 @@ async function aiTurn() {
 function human(from, to) {
   const ms = chess.moves({ square: from, verbose: true }).filter((m) => m.to === to);
   if (!ms.length) return false;
-  const act = (u, d) => { if (G.pz) pzMove(u, d); else if (G.ln) lnMove(u, d); else { play(u, d); aiTurn(); } };
+  const act = (u, d) => { if (G.pz) pzMove(u, d); else if (G.ln) lnMove(u, d); else if (G.ls) lsMove(u, d); else { play(u, d); aiTurn(); } };
   if (!ms[0].promotion) { act(from + to, dragged); return true; }
   const d = document.createElement("div"); d.id = "promo";
   d.innerHTML = `<div role="dialog" aria-label="승격할 말 고르기">${["q", "n", "r", "b"].map((t) => `<button data-p="${t}" aria-label="${NAME[t]}">${img({ color: G.color, type: t })}</button>`).join("")}</div>`;
@@ -580,7 +580,7 @@ $("again").onclick = () => { setMode(G.boss ? "boss" : "free"); if (G.boss) { bo
 function home() {
   settleClock(); // 설정 화면으로. 두던 대국은 남겨 둠
   if (G && !G.over && !study(G)) held = G.moves.length ? G : null;
-  if (G) setMode(G.ln || G.pr || G.co || G.pz?.mine ? "learn" : G.pz ? "puzzle" : G.boss ? "boss" : "free");
+  if (G) setMode(G.ln || G.pr || G.co || G.ls || G.pz?.mine ? "learn" : G.pz ? "puzzle" : G.boss ? "boss" : "free");
   R = null; G = null; coach = coachWant; token++; coachTok++; busy = 0; sel = hintMv = null; flip = false; saveG(); replay(); rating(); draw(); $("sheet").close(); scrollTo(0, 0);
 }
 $("change").onclick = $("new").onclick = home;
@@ -1012,7 +1012,7 @@ function pzPanel() {
 
 /* ---------- 학습 ---------- */
 // lnS.L: 오프닝 갈래별 {s: 1 따라 둠, 2 혼자 성공, b: 복습 단계, d: 다음 복습 시각}, end: 엔드게임 최소 수, co: 좌표 최고 기록, fix: 다시 풀어 맞힌 내 실수
-let lnS = { L: {}, end: {}, co: {}, fix: {}, side: "w", ...store.get("learn", {}) }, lnView = null;
+let lnS = { L: {}, end: {}, co: {}, fix: {}, les: {}, side: "w", ...store.get("learn", {}) }, lnView = null;
 const lnSave = () => store.set("learn", lnS), lnOf = (k) => LINES.find((l) => l.key === k), DAY = 864e5, GAP = [1, 3, 7, 16, 35];
 const lnDue = () => LINES.filter((l) => lnS.L[l.key]?.s === 2 && lnS.L[l.key].d <= Date.now()).sort((a, b) => lnS.L[a.key].d - lnS.L[b.key].d);
 const lnGot = (c) => c.lines.filter((l) => lnS.L[l.key]?.s === 2).length;
@@ -1038,6 +1038,9 @@ function lnMenu() {
     const c = COURSES.find((x) => x.id === V.c);
     box.innerHTML = `<button class="bk" data-go="root">‹ 학습</button><h2>${c.name}</h2><p class="sm">${c.side ? `${SIDE[c.side]}으로 둘 때 · ` : ""}${c.sub}</p><ol class="idea">${c.ideas.map((x) => `<li>${x}</li>`).join("")}</ol><p class="lab">상대의 대답에 따라 갈래를 나눴습니다</p>` +
       c.lines.map((l) => { const p = lnS.L[l.key]; return row((p ? "solo." : "see.") + l.key, l.name, l.sub, `<em class="${["", "a", "b"][p?.s ?? 0]}">${["배우기", "혼자 두기", "익힘"][p?.s ?? 0]}</em>`); }).join("");
+  } else if (V === "les") {
+    box.innerHTML = `<button class="bk" data-go="root">‹ 학습</button><h2>그림 강의</h2><p class="sm">판을 보며 읽고, 바로 풀어 봅니다. 한 강의에 2~3분이면 됩니다.</p>` +
+      CHAPTERS.map(([n, l]) => `<p class="lab">${n}</p>` + l.map((x) => row("ls." + x.id, x.name, x.sub, lnS.les[x.id] ? '<em class="b">마침</em>' : `<em>${x.pages.length}쪽</em>`)).join("")).join("");
   } else if (V === "end") {
     const G4 = { mate: "체크메이트하기", queen: "폰을 안전하게 승격하기", draw: "비기기" };
     box.innerHTML = `<button class="bk" data-go="root">‹ 학습</button><h2>메이트와 엔드게임</h2><p class="sm">이긴 판을 끝까지 이기는 연습입니다. 상대는 가장 강한 엔진입니다.</p>` +
@@ -1046,6 +1049,7 @@ function lnMenu() {
     const due = lnDue(), miss = myMiss(), list = COURSES.filter((c) => (lnS.side === "t" ? !c.side : c.side === lnS.side)), rest = COURSES.every((c) => !lnGot(c));
     box.innerHTML = (due.length ? row("due", `오늘 복습 ${due.length}개`, "잊기 전에 한 번씩 다시 둡니다", "<em>시작</em>", "hot") : "") +
       `<details class="rule"${rest ? " open" : ""}><summary>외우기 전에: 오프닝 원칙 5가지</summary><ol>${RULES.map(([a, b]) => `<li><b>${a}</b> ${b}</li>`).join("")}</ol></details>` +
+      `<p class="lab">강의</p>` + row("les", "그림 강의", "전술, 체크메이트 모양, 전략, 엔드게임", `<em>${ALL.filter((x) => lnS.les[x.id]).length}/${ALL.length}</em>`) +
       `<p class="lab">오프닝</p><div class="seg" role="radiogroup" aria-label="어느 쪽 오프닝">${[["w", "백일 때"], ["b", "흑일 때"], ["t", "함정"]].map(([v, t]) => `<label><input type="radio" name="lns" value="${v}"${lnS.side === v ? " checked" : ""}><span>${t}</span></label>`).join("")}</div>` +
       list.map((c) => row("c." + c.id, c.name, `${c.tag} · ${c.sub}`, dots(c))).join("") +
       `<p class="lab">다른 연습</p>` + row("end", "메이트와 엔드게임", "이긴 판을 확실히 끝내기", `<em>${Object.keys(lnS.end).length}/${DRILLS.length}</em>`) +
@@ -1055,7 +1059,7 @@ function lnMenu() {
 }
 $("lnPick").onclick = (e) => {
   const a = e.target.closest("[data-go]")?.dataset.go; if (!a) return; const [k, ...r] = a.split("."), x = r.join(".");
-  if (k === "root") lnView = null; else if (k === "c") lnView = { c: x }; else if (k === "end") lnView = "end";
+  if (k === "root") lnView = null; else if (k === "c") lnView = { c: x }; else if (k === "end") lnView = "end"; else if (k === "les") lnView = "les"; else if (k === "ls") return lsStart(x);
   else if (k === "see" || k === "solo") return lnStart(x, k === "solo"); else if (k === "due") return lnStart(lnDue()[0].key, true, true);
   else if (k === "pr") return prStart(x); else if (k === "co") return coStart(); else if (k === "mine") { if (myMiss().length) pzNext("mine"); return; }
   lnMenu(); scrollTo(0, 0); $("lnPick").querySelector("button")?.focus({ preventScroll: true });
@@ -1144,8 +1148,9 @@ function coTap(s) {
 /* 학습 화면 위아래 글 */
 const btns = (l) => l.map(([id, t, go]) => `<button data-do="${id}" class="wide${go ? " go" : ""}">${t}</button>`).join("");
 function lnPanel() {
+  if (G.ls) return lsPanel();
   const { ln: z, pr, co } = G, over = !!G.over, msg = $("lnMsg"), set = (e, h) => { if (e.memo !== h) { e.memo = h; e.innerHTML = h; } }, right = $("lnSide").nextElementSibling;
-  $("lnTools").hidden = over || !!pr; $("lnEnd").hidden = !over; $("lnBack").hidden = !z || z.solo; $("lnHelpB").hidden = !z; $("lnCard").classList.toggle("two2", !!co); let cls = "", end = "";
+  $("lnTools").hidden = over || !!pr; $("lnEnd").hidden = !over; $("lnBack").hidden = $("lnMore").hidden = !z || z.solo; $("lnMore").disabled = !myTurn(); $("lnHelpB").hidden = !z; $("lnCard").classList.toggle("two2", !!co); let cls = "", end = "";
   if (z) {
     const L = z.l.m, mineN = L.filter((_, i) => (i % 2 === 0) === (G.color === "w")).length, k = G.moves.filter((_, i) => (i % 2 === 0) === (G.color === "w")).length;
     $("lnSide").textContent = `${z.l.c.name} · ${z.l.name}`; right.textContent = `${z.solo ? "혼자" : "따라"} ${Math.min(k, mineN)}/${mineN}`; set($("lnOpp"), over ? "" : z.opp);
@@ -1155,7 +1160,8 @@ function lnPanel() {
     else {
       const due = z.due ? lnDue().filter((x) => x.key !== z.key || z.err) : [], sib = z.l.c.lines.map((x) => lnOf(x.key)), nx = sib.find((x) => (lnS.L[x.key]?.s ?? 0) < 2 && x.key !== z.key);
       set(msg, !z.solo ? "끝까지 따라 뒀습니다!" : z.err ? `거의 다 왔습니다. ${z.err}번 막혔습니다` : "한 번도 안 틀리고 뒀습니다!"); if (z.solo && z.err) cls = "";
-      end = `<p>${!z.solo ? "이제 화살표 없이 기억나는 대로 두어 보세요. 막히면 힌트가 나옵니다." : z.err ? "바로 한 번 더 두면 훨씬 잘 기억납니다." : chess.isCheckmate() ? `체크메이트까지 익혔습니다. ${z.days}일 뒤에 다시 물어보겠습니다.` : `${z.days}일 뒤에 다시 물어보겠습니다. 여기서부터는 외우지 말고 원칙대로 두면 됩니다.`}</p>` +
+      end = `<p>${!z.solo ? "이제 화살표 없이 기억나는 대로 두어 보세요. 막히면 힌트가 나옵니다." : z.err ? "바로 한 번 더 두면 훨씬 잘 기억납니다." : chess.isCheckmate() ? `체크메이트까지 익혔습니다. ${z.days}일 뒤에 다시 물어보겠습니다.` : `${z.days}일 뒤에 다시 물어보겠습니다. 여기서부터는 아래 계획대로 두면 됩니다.`}</p>` +
+        `<div class="plan"><b>${chess.isGameOver() ? "기억할 점" : "여기서부터의 계획"}</b><ul>${z.l.plan.map((x) => `<li>${x}</li>`).join("")}</ul></div>` +
         btns([!z.solo || z.err ? ["solo", z.solo ? "한 번 더 두기" : "혼자 두어 보기", 1] : due.length ? ["due", `다음 복습 (${due.length}개 남음)`, 1] : nx ? ["next", `다음 갈래: ${nx.name}`, 1] : ["list", "목록으로", 1],
           ...(z.solo && !chess.isGameOver() ? [["play", `이 자리부터 AI ${level}과 두기`]] : []), ["see", "설명 다시 보기"], ...(z.solo && !z.err && !due.length && !nx ? [] : [["list", "그만하기"]])]);
       $("lnEnd").nx = nx?.key;
@@ -1175,11 +1181,57 @@ function lnPanel() {
   msg.className = (co && !over ? "big " : "") + (pr && !over ? "tips " : "") + cls; if (over) set($("lnEnd"), end);
 }
 $("lnEnd").onclick = (e) => {
-  const a = e.target.closest("[data-do]")?.dataset.do, z = G?.ln; if (!a) return;
+  const a = e.target.closest("[data-do]")?.dataset.do, z = G?.ln; if (!a) return; if (G.ls) return lsAct(a);
   if (a === "solo") lnStart(z.key, true, z.due); else if (a === "see") lnStart(z.key, false); else if (a === "next") lnStart($("lnEnd").nx, lnS.L[$("lnEnd").nx]?.s >= 1); else if (a === "due") lnStart((lnDue().find((x) => x.key !== z.key) ?? lnDue()[0]).key, true, true);
   else if (a === "play") lnPlay(); else if (a === "pr") prStart(G.pr.id); else if (a === "co") coStart(); else if (a === "coF") { lnS.coSide = G.color === "w" ? "b" : "w"; coStart(); } else home();
 };
 $("lnQuit").onclick = home;
+// 지금 둘 수를 자세히: 하는 일, 깊은 설명, 자주 하는 실수, 다른 좋은 수
+$("lnMore").onclick = () => {
+  const z = G.ln, i = G.moves.length, m = z.l.m[i]; if (!myTurn() || !m) return; const d = DETAIL[m[3]] ?? {}, box = $("detT"); box.replaceChildren(el("h3", "", `${lnNo(i)}${m[1]} 자세히 보기`), el("p", "", m[2]));
+  const sec = (t) => box.append(el("b", "dh", t)), V = { own: "내", opp: "상대", oppS: "상대가", ownS: "내가" };
+  const does = pros(features(chess.fen(), m[0], G.moves.at(-1)?.slice(2, 4) ?? ""), V).slice(0, 3); if (does.length) { sec("이 수가 하는 일"); const u = el("ul"); for (const x of does) u.append(el("li", "", x)); box.append(u); }
+  if (d.w) { sec("조금 더 깊이"); box.append(el("p", "", d.w)); }
+  if (d.s) { sec("자주 하는 실수"); for (const [san, p, why] of d.s) { const e = el("p", "slip"); e.append(el("b", "", san), p >= 5 ? el("i", "", `약 ${p}%가 둠`) : "", el("span", "", why)); box.append(e); } if (d.s.some((x) => x[1] >= 5)) box.append(el("p", "nt", "비율은 1000~1300점대를 흉내 내는 AI로 계산한 값입니다.")); }
+  if (d.g) { sec("이 수도 좋습니다"); box.append(el("p", "", `${d.g.join(", ")}. 이 갈래에서는 ${josa(m[1], "을/를")} 배웁니다.`)); }
+  $("det").showModal(); $("det").scrollTop = 0;
+};
+/* 그림 강의 */
+const ALL = CHAPTERS.flatMap(([c, l]) => l.map((x) => ({ ...x, c })));
+const lsPage = () => G.ls.l.pages[G.ls.i];
+function lsStart(id, i = 0) {
+  const l = ALL.find((x) => x.id === id), p = l.pages[i], own = l.pages.find((x) => x.m)?.f.split(" ")[1] ?? "w"; lnView = "les";
+  studyStart({ color: own, start: p.f, ls: { l, i, can: !!p.m, miss: 0, msg: p.t, cls: "", order: p.q ? p.q.map((_, k) => k).sort(() => Math.random() - 0.5) : null, got: !p.m && !p.q } });
+}
+async function lsMove(u, dropped) {
+  const z = G.ls, p = lsPage(), before = chess.fen(), t = new Chess(before), m = t.move(uciObj(u)), my = ++token, ok = p.m.includes(u) || (p.mate && t.isCheckmate()); z.help = null;
+  z.mark = { s: u.slice(2, 4), k: ok ? "pzok" : "pzno", n: 1 }; if (ok) z.can = false; pzPush(u, dropped); await settled(); await sleep(ok ? 500 : 650); if (my !== token) return;
+  if (ok) {
+    if (u === p.m[0]) for (const r of p.r ?? []) { z.mark = null; pzPush(r); await settled(); await sleep(650); if (my !== token) return; }
+    z.got = true; z.cls = "ok"; z.msg = p.ok; return draw();
+  }
+  chess.undo(); G.moves.pop(); fens.pop(); view = 0; z.mark = null; z.miss++; z.cls = "no"; z.msg = `${m.san}보다 좋은 수가 있습니다. ${p.t}`; if (z.miss > 1) z.help = p.m[0]; draw([{ before, uci: u, back: true }]);
+}
+function lsPanel() {
+  const z = G.ls, p = lsPage(), n = z.l.pages.length, msg = $("lnMsg"), last = z.i === n - 1, set = (e, h) => { if (e.memo !== h) { e.memo = h; e.innerHTML = h; } };
+  $("lnTools").hidden = true; $("lnEnd").hidden = false; $("lnSide").textContent = `${z.l.c} · ${z.l.name}`; $("lnSide").nextElementSibling.textContent = `${z.i + 1}/${n}`; set($("lnOpp"), "");
+  set(msg, z.msg); msg.className = "page " + z.cls;
+  const nav = z.fin ? "" : `<div class="lsn"><button data-do="prev">${z.i ? "이전" : "그만하기"}</button><button data-do="fwd" class="${z.got ? "go" : ""}">${z.got ? (last ? "마치기" : "다음") : "건너뛰기"}</button></div>`;
+  let h = "";
+  if (z.fin) { const nx = ALL[ALL.findIndex((x) => x.id === z.l.id) + 1], k = z.l.kind; h = btns([nx ? ["lsnx", `다음 강의: ${nx.name}`, 1] : ["list", "목록으로", 1], ...(k ? [["lspz", k.startsWith("pr.") ? "직접 끝까지 해 보기" : "이 주제 퍼즐 풀기"]] : []), ["lsre", "처음부터 다시"], ...(nx ? [["list", "그만하기"]] : [])]); $("lnEnd").nx = nx?.id; }
+  else if (p.q) h = `<div class="opts">${z.order.map((k) => `<button data-do="q${k}" class="${z.got ? (k === p.k ? "y" : k === z.pick ? "x" : "") : ""}"${z.got ? " disabled" : ""}>${p.q[k]}</button>`).join("")}</div>`;
+  else if (p.m && !z.got) h = `<p class="sm">판에서 직접 두어 보세요.${z.miss > 1 ? " 화살표가 정답입니다." : ""}</p>`;
+  set($("lnEnd"), h + nav);
+}
+function lsAct(a) {
+  const z = G.ls, p = lsPage(); token++;
+  if (a === "prev") return z.i ? lsStart(z.l.id, z.i - 1) : home();
+  if (a === "fwd") { if (z.i < z.l.pages.length - 1) return lsStart(z.l.id, z.i + 1); lnS.les[z.l.id] = 1; lnSave(); z.fin = true; z.can = false; z.cls = "ok"; z.msg = `‘${z.l.name}’ 강의를 마쳤습니다.${z.l.kind ? " 바로 연습하면 훨씬 오래 기억납니다." : ""}`; return draw(); }
+  if (a[0] === "q" && !z.got) { z.pick = +a.slice(1); z.got = true; const ok = z.pick === p.k; z.cls = ok ? "ok" : "no"; z.msg = `${ok ? "맞습니다." : `정답은 ‘${p.q[p.k]}’입니다.`} ${p.ok}`; return draw(); }
+  if (a === "lsnx") return lsStart($("lnEnd").nx); if (a === "lsre") return lsStart(z.l.id);
+  if (a === "lspz") { const k = z.l.kind; if (k.startsWith("pr.")) return prStart(k.slice(3)); pzS.kind = k; pzS.diff = -250; pzSave(); setMode("puzzle"); return pzNext(); }
+  home();
+}
 $("lnHelpB").onclick = () => { const z = G.ln; if (!myTurn()) return; if (!z.solo) return lnMove(z.l.m[G.moves.length][0]); if (!z.miss++) z.err++; z.cls = ""; lnHelp(); sel = null; draw(); };
 $("lnBack").onclick = () => { if (!myTurn() || G.moves.length < 2) return; const back = []; for (let k = 0; k < 2; k++) { back.push({ before: fens[G.moves.length - 1], uci: G.moves.pop(), back: true }); } const z = G.ln; replay(); const o = z.l.m[G.moves.length - 1]; z.opp = o ? `상대 ${lnNo(G.moves.length - 1)}${o[1]}` + (o[2] ? ` · ${o[2]}` : "") : ""; draw(back); lnNext(); };
 // 배운 자리부터 지금 고른 상대와 이어 두기
